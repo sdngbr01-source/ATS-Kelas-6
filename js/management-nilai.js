@@ -1,8 +1,7 @@
 // management-nilai.js
 // Manajemen nilai - Auto koreksi PG, PGK, BS + Sorting A-Z
 
-// ==================== KONFIGURASI ====================
-const POIN_PER_SOAL = 5; // Nilai maksimal per soal untuk semua tipe
+
 
 // ==================== FUNGSI UTAMA: LOAD NILAI ====================
 async function loadNilai() {
@@ -107,73 +106,87 @@ async function loadNilai() {
     }
 }
 
-// ==================== FUNGSI AUTO KOREKSI ====================
-function autoKoreksi(jawabanSiswa, kunciJawaban) {
+// ==================== FUNGSI AUTO KOREKSI (BOBOT DINAMIS) ====================
+/**
+ * @param {Object} jawabanSiswa  { pg:{}, pgk:{}, bs:{} }
+ * @param {Object} kunciJawaban  { pg:{}, pgk:{}, bs:{} }
+ * @param {Object} nilaiPerSoal  { pg, pgk, bs }  ← WAJIB, dari exam
+ */
+function autoKoreksi(jawabanSiswa, kunciJawaban, nilaiPerSoal) {
+    const np = nilaiPerSoal || {};
+    const poinPG  = np.pg  > 0 ? np.pg  : 0;
+    const poinPGK = np.pgk > 0 ? np.pgk : 0;
+    const poinBS  = np.bs  > 0 ? np.bs  : 0;
+
+    if (poinPG === 0 && poinPGK === 0 && poinBS === 0) {
+        throw new Error('nilaiPerSoal tidak lengkap — tidak bisa koreksi');
+    }
+
     const detail = { pg: {}, pgk: {}, bs: {} };
-    
+
     // ========== KOREKSI PG ==========
     let nilaiPG = 0;
     let totalPG = 0;
-    
+
     for (const [qId, jawaban] of Object.entries(jawabanSiswa.pg || {})) {
-        totalPG += POIN_PER_SOAL;
+        totalPG += poinPG;
         const kunci = kunciJawaban.pg?.[qId] || '';
         const benar = (String(jawaban).trim().toUpperCase() === String(kunci).trim().toUpperCase());
-        const nilai = benar ? POIN_PER_SOAL : 0;
+        const nilai = benar ? poinPG : 0;
         nilaiPG += nilai;
-        
+
         detail.pg[qId] = {
             jawaban: jawaban,
             kunci: kunci,
             benar: benar,
             nilai: nilai,
-            nilaiMaksimal: POIN_PER_SOAL
+            nilaiMaksimal: poinPG
         };
     }
-    
+
     // ========== KOREKSI PGK ==========
     let nilaiPGK = 0;
     let totalPGK = 0;
-    
+
     for (const [qId, jawaban] of Object.entries(jawabanSiswa.pgk || {})) {
-        totalPGK += POIN_PER_SOAL;
+        totalPGK += poinPGK;
         const kunci = kunciJawaban.pgk?.[qId] || '';
-        const nilai = hitungNilaiPGK(jawaban, kunci);
+        const nilai = hitungNilaiPGK(jawaban, kunci, poinPGK);
         nilaiPGK += nilai;
-        
+
         detail.pgk[qId] = {
             jawaban: jawaban,
             kunci: kunci,
             nilai: nilai,
-            nilaiMaksimal: POIN_PER_SOAL
+            nilaiMaksimal: poinPGK
         };
     }
-    
+
     // ========== KOREKSI BS ==========
     let nilaiBS = 0;
     let totalBS = 0;
-    
+
     for (const [qId, jawaban] of Object.entries(jawabanSiswa.bs || {})) {
-        totalBS += POIN_PER_SOAL;
+        totalBS += poinBS;
         const kunci = kunciJawaban.bs?.[qId] || '';
-        const nilai = hitungNilaiBS(jawaban, kunci);
+        const nilai = hitungNilaiBS(jawaban, kunci, poinBS);
         nilaiBS += nilai;
-        
+
         detail.bs[qId] = {
             jawaban: jawaban,
             kunci: kunci,
             nilai: nilai,
-            nilaiMaksimal: POIN_PER_SOAL
+            nilaiMaksimal: poinBS
         };
     }
-    
+
     // ========== HITUNG NILAI AKHIR ==========
     const nilaiDiperoleh = nilaiPG + nilaiPGK + nilaiBS;
     const nilaiMaksimal = totalPG + totalPGK + totalBS;
-    const nilaiAkhir = nilaiMaksimal > 0 
+    const nilaiAkhir = nilaiMaksimal > 0
         ? Math.round((nilaiDiperoleh / nilaiMaksimal) * 100)
         : 0;
-    
+
     return {
         nilaiPG,
         nilaiPGK,
@@ -192,9 +205,11 @@ function autoKoreksi(jawabanSiswa, kunciJawaban) {
 }
 
 // ==================== HITUNG NILAI PGK ====================
-function hitungNilaiPGK(jawabanSiswa, kunci) {
+// ==================== HITUNG NILAI PGK (BOBOT DINAMIS) ====================
+function hitungNilaiPGK(jawabanSiswa, kunci, poinMaks) {
+    if (!poinMaks || poinMaks <= 0) return 0;
     if (!jawabanSiswa || !kunci) return 0;
-    
+
     const parseArr = (str) => {
         return String(str)
             .toUpperCase()
@@ -203,16 +218,16 @@ function hitungNilaiPGK(jawabanSiswa, kunci) {
             .filter(s => s.length > 0)
             .sort();
     };
-    
+
     const arrJawaban = parseArr(jawabanSiswa);
     const arrKunci = parseArr(kunci);
-    
+
     if (arrKunci.length === 0) return 0;
     if (arrJawaban.length === 0) return 0;
-    
+
     let B = 0;
     let S = 0;
-    
+
     for (const j of arrJawaban) {
         if (arrKunci.includes(j)) {
             B++;
@@ -220,36 +235,21 @@ function hitungNilaiPGK(jawabanSiswa, kunci) {
             S++;
         }
     }
-    
+
     const K = arrKunci.length;
-    
-    // Persis sama
-    if (B === K && S === 0) {
-        return POIN_PER_SOAL; // 5
-    }
-    
-    // Ada jawaban salah
-    if (S >= 1 && B >= 1) {
-        return 1;
-    }
-    
-    // Kurang (tidak salah, tapi tidak lengkap)
-    if (B >= 1 && S === 0 && B < K) {
-        return POIN_PER_SOAL / 2; // 2.5
-    }
-    
-    // Benar 0
-    if (B === 0) {
-        return 0;
-    }
-    
+
+    if (B === K && S === 0) return poinMaks;           // full benar
+    if (S >= 1 && B >= 1)   return 1;                  // campuran → kredit minimal
+    if (B >= 1 && S === 0 && B < K) return poinMaks / 2; // kurang lengkap
     return 0;
 }
 
 // ==================== HITUNG NILAI BS ====================
-function hitungNilaiBS(jawabanSiswa, kunci) {
+// ==================== HITUNG NILAI BS (BOBOT DINAMIS) ====================
+function hitungNilaiBS(jawabanSiswa, kunci, poinMaks) {
+    if (!poinMaks || poinMaks <= 0) return 0;
     if (!jawabanSiswa || !kunci) return 0;
-    
+
     const parseArr = (str) => {
         return String(str)
             .toUpperCase()
@@ -257,22 +257,22 @@ function hitungNilaiBS(jawabanSiswa, kunci) {
             .map(s => s.trim())
             .filter(s => s.length > 0);
     };
-    
+
     const arrJawaban = parseArr(jawabanSiswa);
     const arrKunci = parseArr(kunci);
-    
+
     if (arrKunci.length === 0) return 0;
-    
+
     let benar = 0;
     const total = arrKunci.length;
-    
+
     for (let i = 0; i < total; i++) {
         if (arrJawaban[i] === arrKunci[i]) {
             benar++;
         }
     }
-    
-    return (benar / total) * POIN_PER_SOAL;
+
+    return (benar / total) * poinMaks;
 }
 
 // ==================== FUNGSI HELPER ====================
