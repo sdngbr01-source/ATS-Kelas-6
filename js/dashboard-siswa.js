@@ -1,12 +1,10 @@
 // ============================================================
-// dashboard-siswa.js - REBUILD 2025 (REVISI FINAL)
+// dashboard-siswa.js - REBUILD 2025 (BOBOT DARI SETTING SOAL)
 // 3 Jenis Soal: PG, PGK (PG Kompleks), BS (Benar/Salah)
+// Bobot per tipe WAJIB ada di exam.nilaiPerSoal (diatur di setting-soal.js)
 // Rumus Nilai Akhir (CARA A):
 //   ((nilaiPG + nilaiPGK + nilaiBS) / (totalPG + totalPGK + totalBS)) x 100
 // ============================================================
-
-// ==================== KONFIGURASI (SAMAKAN DENGAN management-nilai.js) ====================
-const POIN_PER_SOAL = 5; // Nilai maksimal per soal untuk semua tipe
 
 const currentUser = JSON.parse(sessionStorage.getItem('currentUser'));
 let currentExam = null;
@@ -20,14 +18,40 @@ if (!currentUser || currentUser.role !== 'siswa') {
     window.location.href = 'index.html';
 }
 
+// ==================== HELPER BOBOT ====================
+/**
+ * Ambil poin maksimal per tipe dari exam.
+ * TIDAK ada default — kalau tidak ada, return 0 dan exam ditolak.
+ */
+function getPoin(tipe) {
+    const np = currentExam?.nilaiPerSoal || {};
+    const val = np[tipe];
+    return (typeof val === 'number' && val > 0) ? val : 0;
+}
+
+/**
+ * Validasi: exam harus punya nilaiPerSoal lengkap untuk tipe yang dipakai.
+ * Return { valid: bool, missing: [] }
+ */
+function validateNilaiPerSoal(exam, jumlahSoal) {
+    const np = exam?.nilaiPerSoal || {};
+    const missing = [];
+
+    if ((jumlahSoal.pg  || 0) > 0 && !(np.pg  > 0)) missing.push('PG');
+    if ((jumlahSoal.pgk || 0) > 0 && !(np.pgk > 0)) missing.push('PGK');
+    if ((jumlahSoal.bs  || 0) > 0 && !(np.bs  > 0)) missing.push('BS');
+
+    return { valid: missing.length === 0, missing };
+}
+
 // ==================== INIT ====================
 document.addEventListener('DOMContentLoaded', function() {
     const userNameEl = document.getElementById('userName');
     const kelasSiswaEl = document.getElementById('kelasSiswa');
-    
+
     if (userNameEl) userNameEl.textContent = currentUser.nama || 'Siswa';
     if (kelasSiswaEl) kelasSiswaEl.textContent = currentUser.kelas || '-';
-    
+
     loadSubjects();
 });
 
@@ -35,35 +59,39 @@ document.addEventListener('DOMContentLoaded', function() {
 async function loadSubjects() {
     const subjectList = document.getElementById('subjectList');
     if (!subjectList) return;
-    
+
     subjectList.innerHTML = '<p>Loading...</p>';
-    
+
     try {
         const examsSnapshot = await examsRef
             .where('kelas', '==', currentUser.kelas)
             .where('aktif', '==', true)
             .get();
-        
+
         subjectList.innerHTML = '';
-        
+
         if (examsSnapshot.empty) {
             subjectList.innerHTML = '<p>Tidak ada ujian tersedia</p>';
             return;
         }
-        
+
         examsSnapshot.forEach(doc => {
             const exam = doc.data();
-            const totalSoal = (exam.jumlahSoal?.pg || 0) + (exam.jumlahSoal?.pgk || 0) + (exam.jumlahSoal?.bs || 0);
+            const jml = exam.jumlahSoal || {};
+            const totalSoal = (jml.pg || 0) + (jml.pgk || 0) + (jml.bs || 0);
+            const totalMaks = exam.totalNilaiMaksimal?.keseluruhan || 0;
+
             subjectList.innerHTML += `
                 <div class="card" onclick="startExam('${doc.id}', '${exam.mataPelajaran || 'Ujian'}')">
                     <div class="card-icon">📚</div>
                     <h3>${exam.mataPelajaran || 'Mata Pelajaran'}</h3>
-                    <p>${totalSoal} Soal</p>
+                    <p>${totalSoal} Soal (PG:${jml.pg||0}, PGK:${jml.pgk||0}, BS:${jml.bs||0})</p>
                     <p>Durasi: ${exam.durasi || 60} menit</p>
+                    ${totalMaks > 0 ? `<p style="font-size:12px;color:#666;">Nilai maksimal: ${totalMaks}</p>` : ''}
                 </div>
             `;
         });
-        
+
     } catch (error) {
         console.error('Error loading subjects:', error);
         subjectList.innerHTML = '<p style="color: red;">Error loading data</p>';
@@ -78,71 +106,83 @@ async function startExam(examId, subjectName) {
             .where('siswaId', '==', currentUser.id)
             .limit(1)
             .get();
-        
+
         if (!existingAnswer.empty) {
             alert('Anda sudah mengerjakan ujian ini!');
             return;
         }
-        
+
         const examDoc = await examsRef.doc(examId).get();
         if (!examDoc.exists) {
             alert('Ujian tidak ditemukan');
             return;
         }
-        
+
         currentExam = { id: examId, ...examDoc.data() };
-        
+
+        // ========== VALIDASI BOBOT DARI SETTING SOAL ==========
+        const validation = validateNilaiPerSoal(currentExam, currentExam.jumlahSoal || {});
+        if (!validation.valid) {
+            alert(
+                'Ujian ini belum memiliki pengaturan bobot nilai untuk: ' +
+                validation.missing.join(', ') +
+                '.\n\nHubungi guru/admin untuk melengkapi Setting Soal.'
+            );
+            currentExam = null;
+            return;
+        }
+
         const questionsSnapshot = await questionsRef
             .where('kelas', '==', currentExam.kelas)
             .where('mataPelajaran', '==', currentExam.mataPelajaran)
             .get();
-        
+
         let allQuestions = questionsSnapshot.docs
             .map(doc => ({ id: doc.id, ...doc.data() }))
             .sort((a, b) => (a.nomor || 0) - (b.nomor || 0));
-        
+
         if (allQuestions.length === 0) {
             alert('Tidak ada soal untuk ujian ini.');
             return;
         }
-        
+
         const examJumlahSoal = currentExam.jumlahSoal || {};
         const pgQuestions = allQuestions.filter(q => q.tipe === 'pg');
         const pgkQuestions = allQuestions.filter(q => q.tipe === 'pgk');
         const bsQuestions = allQuestions.filter(q => q.tipe === 'bs');
-        
+
         const pgCount = examJumlahSoal.pg || pgQuestions.length;
         const pgkCount = examJumlahSoal.pgk || pgkQuestions.length;
         const bsCount = examJumlahSoal.bs || bsQuestions.length;
-        
+
         currentQuestions = [
             ...pgQuestions.slice(0, pgCount),
             ...pgkQuestions.slice(0, pgkCount),
             ...bsQuestions.slice(0, bsCount)
         ];
-        
+
         if (currentQuestions.length === 0) {
             alert('Tidak ada soal yang sesuai konfigurasi ujian');
             return;
         }
-        
-        // Semua soal pakai POIN_PER_SOAL (samakan dengan management-nilai.js)
+
+        // Set poin per soal sesuai tipe — MURNI dari exam.nilaiPerSoal
         currentQuestions = currentQuestions.map(q => {
-            q.nilai = POIN_PER_SOAL;
+            q.nilai = getPoin(q.tipe);
             return q;
         });
-        
+
         currentAnswers = {};
         currentQuestionIndex = 0;
-        
+
         document.getElementById('mainMenu').style.display = 'none';
         document.getElementById('examPage').style.display = 'block';
         document.getElementById('examSubject').textContent = subjectName;
-        
+
         startTimer((currentExam.durasi || 60) * 60);
         showQuestion();
         updateQuestionGrid();
-        
+
     } catch (error) {
         console.error('Error starting exam:', error);
         alert('Gagal memulai ujian: ' + error.message);
@@ -153,15 +193,15 @@ async function startExam(examId, subjectName) {
 function startTimer(duration) {
     const timerDisplay = document.getElementById('timer');
     if (!timerDisplay) return;
-    
+
     let timeLeft = duration;
     if (timerInterval) clearInterval(timerInterval);
-    
+
     timerInterval = setInterval(() => {
         const minutes = Math.floor(timeLeft / 60);
         const seconds = timeLeft % 60;
         timerDisplay.textContent = `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
-        
+
         if (timeLeft <= 0) {
             clearInterval(timerInterval);
             alert('Waktu habis!');
@@ -175,14 +215,14 @@ function startTimer(duration) {
 function showQuestion() {
     const question = currentQuestions[currentQuestionIndex];
     const container = document.getElementById('questionContainer');
-    
+
     if (!question || !container) return;
-    
+
     let html = `
         <div class="question-number">Soal ${currentQuestionIndex + 1} dari ${currentQuestions.length}</div>
         <div class="question-point">Nilai: ${question.nilai || 0} poin</div>
     `;
-    
+
     if (question.gambar && question.gambar.trim() !== '') {
         html += `
             <div class="question-image-container">
@@ -195,9 +235,9 @@ function showQuestion() {
             </div>
         `;
     }
-    
+
     html += `<div class="question-text">${question.soal || 'Soal tidak tersedia'}</div>`;
-    
+
     if (question.tipe === 'pg') {
         html += renderPG(question);
     } else if (question.tipe === 'pgk') {
@@ -205,21 +245,21 @@ function showQuestion() {
     } else if (question.tipe === 'bs') {
         html += renderBS(question);
     }
-    
+
     html += `<div class="navigation-buttons">`;
     if (currentQuestionIndex > 0) {
         html += `<button class="nav-btn prev" onclick="prevQuestion()">← Sebelumnya</button>`;
     } else {
         html += `<div></div>`;
     }
-    
+
     if (currentQuestionIndex < currentQuestions.length - 1) {
         html += `<button class="nav-btn next" onclick="nextQuestion()">Selanjutnya →</button>`;
     } else {
         html += `<button class="nav-btn submit" onclick="submitExam()">Selesai</button>`;
     }
     html += `</div>`;
-    
+
     container.innerHTML = html;
 }
 
@@ -229,15 +269,15 @@ function renderPG(question) {
     const optionLetters = ['A', 'B', 'C', 'D'];
     const pilihan = question.pilihan || [];
     const gambarPilihan = question.gambarPilihan || {};
-    
+
     for (let i = 0; i < pilihan.length; i++) {
         const pilihanText = pilihan[i];
         if (!pilihanText) continue;
-        
+
         const optionLetter = optionLetters[i];
         const isSelected = currentAnswers[question.id] === optionLetter;
         const gambarUrl = gambarPilihan[optionLetter] || '';
-        
+
         html += `<div class="option ${isSelected ? 'selected' : ''}" onclick="selectOption('${question.id}', '${optionLetter}')">`;
         html += `<div class="option-marker">${optionLetter}</div>`;
         html += `<div class="option-text">`;
@@ -257,20 +297,20 @@ function renderPG(question) {
 function renderPGK(question) {
     let html = '<div class="info-multiple">ℹ️ Pilih lebih dari satu jawaban yang benar</div>';
     html += '<div class="options">';
-    
+
     const optionLetters = ['A', 'B', 'C', 'D', 'E'];
     const pilihan = question.pilihan || [];
     const gambarPilihan = question.gambarPilihan || {};
     const selectedAnswers = currentAnswers[question.id] || [];
-    
+
     for (let i = 0; i < pilihan.length; i++) {
         const pilihanText = pilihan[i];
         if (!pilihanText) continue;
-        
+
         const optionLetter = optionLetters[i];
         const isSelected = Array.isArray(selectedAnswers) && selectedAnswers.includes(optionLetter);
         const gambarUrl = gambarPilihan[optionLetter] || '';
-        
+
         html += `<div class="option ${isSelected ? 'selected' : ''}" onclick="toggleMultiOption('${question.id}', '${optionLetter}')">`;
         html += `<div class="option-marker">${isSelected ? '✓' : ''} ${optionLetter}</div>`;
         html += `<div class="option-text">`;
@@ -290,13 +330,13 @@ function renderPGK(question) {
 function renderBS(question) {
     const pernyataanList = question.pernyataanBS || [];
     const jawabanSiswa = currentAnswers[question.id] || {};
-    
+
     let html = '<div class="info-tf">ℹ️ Tentukan Benar (B) atau Salah (S) untuk setiap pernyataan</div>';
-    
+
     pernyataanList.forEach((item, idx) => {
         const jawabanItem = jawabanSiswa[idx] || '';
         const textPernyataan = item.text || item.pernyataan || '';
-        
+
         html += `
             <div class="tf-item">
                 <div class="tf-number">${idx + 1}.</div>
@@ -320,7 +360,7 @@ function renderBS(question) {
             </div>
         `;
     });
-    
+
     return html;
 }
 
@@ -408,13 +448,13 @@ function jumpToQuestion(index) {
 function updateQuestionGrid() {
     const grid = document.getElementById('questionGrid');
     if (!grid) return;
-    
+
     let html = '';
-    
+
     currentQuestions.forEach((question, index) => {
         const jawaban = currentAnswers[question.id];
         let isAnswered = false;
-        
+
         if (jawaban !== undefined && jawaban !== '') {
             if (Array.isArray(jawaban)) {
                 isAnswered = jawaban.length > 0;
@@ -424,9 +464,9 @@ function updateQuestionGrid() {
                 isAnswered = true;
             }
         }
-        
+
         const isCurrent = index === currentQuestionIndex;
-        
+
         html += `
             <div class="question-grid-item ${isAnswered ? 'answered' : ''} ${isCurrent ? 'current' : ''}" 
                  onclick="jumpToQuestion(${index})">
@@ -434,40 +474,41 @@ function updateQuestionGrid() {
             </div>
         `;
     });
-    
+
     grid.innerHTML = html;
 }
 
-// ==================== SUBMIT EXAM (CARA A) ====================
+// ==================== SUBMIT EXAM (CARA A — BOBOT DINAMIS) ====================
 async function submitExam() {
     if (!confirm('Apakah Anda yakin ingin mengumpulkan jawaban?')) return;
-    
+
     if (timerInterval) clearInterval(timerInterval);
-    
+
     try {
         // ========== SIAPKAN PENAMPUNG ==========
         const jawabanPG = {};
         const jawabanPGK = {};
         const jawabanBS = {};
-        
+
         let nilaiPG = 0, nilaiPGK = 0, nilaiBS = 0;
         let jmlPG = 0, jmlPGK = 0, jmlBS = 0;
         const detailKoreksi = { pg: {}, pgk: {}, bs: {} };
-        
+
         // ========== LOOP SEMUA SOAL ==========
         for (const question of currentQuestions) {
             const jawabanSiswa = currentAnswers[question.id];
             const tipe = question.tipe;
-            
+            const poinMaks = getPoin(tipe);
+
             // ---------- KOREKSI PG ----------
             if (tipe === 'pg') {
                 jmlPG++;
                 const jawabanStr = String(jawabanSiswa || '').trim().toUpperCase();
                 const kunciStr = String(question.kunci || '').trim().toUpperCase();
                 const benar = (jawabanStr !== '' && jawabanStr === kunciStr);
-                const nilai = benar ? POIN_PER_SOAL : 0;
+                const nilai = benar ? poinMaks : 0;
                 nilaiPG += nilai;
-                
+
                 jawabanPG[question.id] = {
                     jawaban: jawabanStr,
                     kunci: kunciStr,
@@ -477,29 +518,29 @@ async function submitExam() {
                     soal: question.soal,
                     pilihan: question.pilihan || []
                 };
-                
+
                 detailKoreksi.pg[question.id] = {
                     jawaban: jawabanStr,
                     kunci: kunciStr,
                     benar: benar,
                     nilai: nilai,
-                    nilaiMaksimal: POIN_PER_SOAL
+                    nilaiMaksimal: poinMaks
                 };
             }
-            
+
             // ---------- KOREKSI PGK ----------
             else if (tipe === 'pgk') {
                 jmlPGK++;
                 const jawabanArr = Array.isArray(jawabanSiswa) ? jawabanSiswa : [];
-                const kunciArr = Array.isArray(question.kunci) 
-                    ? question.kunci 
-                    : (typeof question.kunci === 'string' 
+                const kunciArr = Array.isArray(question.kunci)
+                    ? question.kunci
+                    : (typeof question.kunci === 'string'
                         ? question.kunci.split(',').map(k => k.trim().toUpperCase()).filter(Boolean)
                         : []);
-                
-                const nilai = hitungNilaiPGK(jawabanArr, kunciArr);
+
+                const nilai = hitungNilaiPGK(jawabanArr, kunciArr, poinMaks);
                 nilaiPGK += nilai;
-                
+
                 jawabanPGK[question.id] = {
                     jawaban: jawabanArr,
                     kunci: kunciArr,
@@ -508,30 +549,30 @@ async function submitExam() {
                     soal: question.soal,
                     pilihan: question.pilihan || []
                 };
-                
+
                 detailKoreksi.pgk[question.id] = {
                     jawaban: jawabanArr,
                     kunci: kunciArr,
                     nilai: nilai,
-                    nilaiMaksimal: POIN_PER_SOAL
+                    nilaiMaksimal: poinMaks
                 };
             }
-            
+
             // ---------- KOREKSI BS ----------
             else if (tipe === 'bs') {
                 jmlBS++;
                 const jawabanObj = jawabanSiswa || {};
                 const pernyataanList = question.pernyataanBS || [];
-                
+
                 let benar = 0;
                 const detailBS = [];
-                
+
                 pernyataanList.forEach((item, idx) => {
                     const jawabanItem = (jawabanObj[idx] || '').toUpperCase();
                     const kunciItem = (item.kunci || item.jawaban || '').toUpperCase();
                     const isBenar = (jawabanItem !== '' && jawabanItem === kunciItem);
                     if (isBenar) benar++;
-                    
+
                     detailBS.push({
                         pernyataan: item.text || item.pernyataan || '',
                         jawaban: jawabanItem,
@@ -539,10 +580,10 @@ async function submitExam() {
                         benar: isBenar
                     });
                 });
-                
-                const nilai = hitungNilaiBS(jawabanObj, pernyataanList);
+
+                const nilai = hitungNilaiBS(jawabanObj, pernyataanList, poinMaks);
                 nilaiBS += nilai;
-                
+
                 jawabanBS[question.id] = {
                     jawaban: jawabanObj,
                     pernyataan: pernyataanList,
@@ -552,31 +593,31 @@ async function submitExam() {
                     nomor: question.nomor,
                     soal: question.soal
                 };
-                
+
                 detailKoreksi.bs[question.id] = {
                     jawaban: jawabanObj,
                     pernyataan: detailBS,
                     benar: benar,
                     totalPernyataan: pernyataanList.length,
                     nilai: nilai,
-                    nilaiMaksimal: POIN_PER_SOAL
+                    nilaiMaksimal: poinMaks
                 };
             }
         }
-        
-        // ========== HITUNG TOTAL (CARA A) ==========
-        const totalPG  = jmlPG  * POIN_PER_SOAL;
-        const totalPGK = jmlPGK * POIN_PER_SOAL;
-        const totalBS  = jmlBS  * POIN_PER_SOAL;
-        
+
+        // ========== HITUNG TOTAL (CARA A — BOBOT DINAMIS) ==========
+        const totalPG  = jmlPG  * getPoin('pg');
+        const totalPGK = jmlPGK * getPoin('pgk');
+        const totalBS  = jmlBS  * getPoin('bs');
+
         const jumlahNilaiDiperoleh = nilaiPG + nilaiPGK + nilaiBS;
         const jumlahNilaiMaksimal  = totalPG + totalPGK + totalBS;
-        
+
         let nilaiAkhir = 0;
         if (jumlahNilaiMaksimal > 0) {
             nilaiAkhir = Math.round((jumlahNilaiDiperoleh / jumlahNilaiMaksimal) * 100);
         }
-        
+
         // ========== SIMPAN KE FIRESTORE ==========
         await answersRef.add({
             examId: currentExam.id,
@@ -585,55 +626,63 @@ async function submitExam() {
             nis: currentUser.nis || '',
             kelas: currentUser.kelas,
             mataPelajaran: currentExam.mataPelajaran,
-            
+
             jawabanPG: jawabanPG,
             jawabanPGK: jawabanPGK,
             jawabanBS: jawabanBS,
-            
+
             nilaiPG: nilaiPG,
             nilaiPGK: nilaiPGK,
             nilaiBS: nilaiBS,
             totalPG: totalPG,
             totalPGK: totalPGK,
             totalBS: totalBS,
-            
+
             detailKoreksi: detailKoreksi,
             jumlahSoal: { pg: jmlPG, pgk: jmlPGK, bs: jmlBS },
             nilaiAkhir: nilaiAkhir,
-            
+
+            // Simpan juga bobot yang dipakai (untuk audit/jejak)
+            nilaiPerSoal: {
+                pg: getPoin('pg'),
+                pgk: getPoin('pgk'),
+                bs: getPoin('bs')
+            },
+
             statusKoreksi: 'selesai',
             waktu: firebase.firestore.FieldValue.serverTimestamp()
         });
-        
+
         showResults(nilaiPG, nilaiPGK, nilaiBS, totalPG, totalPGK, totalBS, nilaiAkhir);
-        
+
     } catch (error) {
         console.error('Error submitting exam:', error);
         alert('Gagal mengumpulkan jawaban: ' + error.message);
     }
 }
 
-// ==================== HITUNG NILAI PGK (SAMAKAN DENGAN MANAGEMENT) ====================
-function hitungNilaiPGK(jawabanArr, kunciArr) {
+// ==================== HITUNG NILAI PGK (BOBOT DINAMIS) ====================
+function hitungNilaiPGK(jawabanArr, kunciArr, poinMaks) {
+    if (!poinMaks || poinMaks <= 0) return 0;
     if (!jawabanArr || jawabanArr.length === 0) return 0;
     if (!kunciArr || kunciArr.length === 0) return 0;
-    
+
     const parseArr = (arr) => {
         return arr
             .map(s => String(s).toUpperCase().trim())
             .filter(s => s.length > 0)
             .sort();
     };
-    
+
     const arrJawaban = Array.isArray(jawabanArr) ? parseArr(jawabanArr) : [];
     const arrKunci = Array.isArray(kunciArr) ? parseArr(kunciArr) : [];
-    
+
     if (arrKunci.length === 0) return 0;
     if (arrJawaban.length === 0) return 0;
-    
+
     let B = 0;
     let S = 0;
-    
+
     for (const j of arrJawaban) {
         if (arrKunci.includes(j)) {
             B++;
@@ -641,35 +690,37 @@ function hitungNilaiPGK(jawabanArr, kunciArr) {
             S++;
         }
     }
-    
+
     const K = arrKunci.length;
-    
-    // Persis sama (full benar)
+
+    // Persis sama (full benar) → poin penuh
     if (B === K && S === 0) {
-        return POIN_PER_SOAL; // 5
+        return poinMaks;
     }
-    
-    // Ada jawaban salah (campuran benar & salah)
+
+    // Ada jawaban salah (campuran benar & salah) → kredit minimal 1
+    // (tetap 1, tidak diskalakan — sesuai kesepakatan)
     if (S >= 1 && B >= 1) {
         return 1;
     }
-    
-    // Kurang (tidak salah, tapi tidak lengkap)
+
+    // Kurang (tidak salah, tapi tidak lengkap) → setengah poin
     if (B >= 1 && S === 0 && B < K) {
-        return POIN_PER_SOAL / 2; // 2.5
+        return poinMaks / 2;
     }
-    
+
     // Benar 0
     return 0;
 }
 
-// ==================== HITUNG NILAI BS (SAMAKAN DENGAN MANAGEMENT) ====================
-function hitungNilaiBS(jawabanObj, pernyataanList) {
+// ==================== HITUNG NILAI BS (BOBOT DINAMIS) ====================
+function hitungNilaiBS(jawabanObj, pernyataanList, poinMaks) {
+    if (!poinMaks || poinMaks <= 0) return 0;
     if (!jawabanObj || !pernyataanList || pernyataanList.length === 0) return 0;
-    
+
     let benar = 0;
     const total = pernyataanList.length;
-    
+
     pernyataanList.forEach((item, idx) => {
         const jawabanItem = (jawabanObj[idx] || '').toUpperCase();
         const kunciItem = (item.kunci || item.jawaban || '').toUpperCase();
@@ -677,24 +728,24 @@ function hitungNilaiBS(jawabanObj, pernyataanList) {
             benar++;
         }
     });
-    
-    return (benar / total) * POIN_PER_SOAL;
+
+    return (benar / total) * poinMaks;
 }
 
 // ==================== SHOW RESULTS ====================
 function showResults(nilaiPG, nilaiPGK, nilaiBS, totalPG, totalPGK, totalBS, nilaiAkhir) {
     const examPage = document.getElementById('examPage');
     const resultPage = document.getElementById('resultPage');
-    
+
     if (examPage) examPage.style.display = 'none';
     if (resultPage) resultPage.style.display = 'block';
-    
+
     const el = (id) => document.getElementById(id);
-    
+
     if (el('resultPG')) el('resultPG').textContent = nilaiPG + ' / ' + totalPG;
     if (el('resultPGK')) el('resultPGK').textContent = nilaiPGK + ' / ' + totalPGK;
     if (el('resultBS')) el('resultBS').textContent = nilaiBS + ' / ' + totalBS;
-    if (el('resultTotal')) el('resultTotal').textContent = 
+    if (el('resultTotal')) el('resultTotal').textContent =
         (nilaiPG + nilaiPGK + nilaiBS) + ' / ' + (totalPG + totalPGK + totalBS);
     if (el('resultNilaiAkhir')) el('resultNilaiAkhir').textContent = nilaiAkhir;
 }
@@ -703,16 +754,16 @@ function showResults(nilaiPG, nilaiPGK, nilaiBS, totalPG, totalPGK, totalBS, nil
 function backToMenu() {
     const resultPage = document.getElementById('resultPage');
     const mainMenu = document.getElementById('mainMenu');
-    
+
     if (resultPage) resultPage.style.display = 'none';
     if (mainMenu) mainMenu.style.display = 'block';
-    
+
     currentExam = null;
     currentQuestions = [];
     currentAnswers = {};
     currentQuestionIndex = 0;
     if (timerInterval) clearInterval(timerInterval);
-    
+
     loadSubjects();
 }
 
