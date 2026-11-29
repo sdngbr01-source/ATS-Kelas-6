@@ -742,12 +742,23 @@ function showResults(nilaiPG, nilaiPGK, nilaiBS, totalPG, totalPGK, totalBS, nil
 
     const el = (id) => document.getElementById(id);
 
+    // Tampilkan rincian per tipe soal (format: perolehan / maksimal)
     if (el('resultPG')) el('resultPG').textContent = nilaiPG + ' / ' + totalPG;
     if (el('resultPGK')) el('resultPGK').textContent = nilaiPGK + ' / ' + totalPGK;
     if (el('resultBS')) el('resultBS').textContent = nilaiBS + ' / ' + totalBS;
-    if (el('resultTotal')) el('resultTotal').textContent =
-        (nilaiPG + nilaiPGK + nilaiBS) + ' / ' + (totalPG + totalPGK + totalBS);
-    if (el('resultNilaiAkhir')) el('resultNilaiAkhir').textContent = nilaiAkhir;
+
+    // ---------------------------------------------------------
+    // UBAH DI SINI: Tampilkan Nilai Akhir (0-100) di kotak ke-4
+    // ---------------------------------------------------------
+    if (el('resultTotal')) {
+        // Menampilkan angka nilai akhir (misal: 100)
+        el('resultTotal').textContent = nilaiAkhir; 
+    }
+    
+    // (Opsional) Jika Anda juga punya elemen dengan id="resultNilaiAkhir" di HTML
+    if (el('resultNilaiAkhir')) {
+        el('resultNilaiAkhir').textContent = nilaiAkhir;
+    }
 }
 
 // ==================== BACK TO MENU ====================
