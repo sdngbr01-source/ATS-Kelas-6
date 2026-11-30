@@ -361,7 +361,7 @@
         .result-table {
             width: 100%;
             border-collapse: collapse;
-            min-width: 1050px;
+            min-width: 900px;
         }
 
         .result-table th,
@@ -387,17 +387,6 @@
         .result-table td { font-size: 0.85rem; }
 
         /* ==================== BADGES ==================== */
-        .badge-kode {
-            display: inline-block;
-            background: linear-gradient(135deg, #1e40af, #3b82f6);
-            color: white;
-            padding: 3px 10px;
-            border-radius: 12px;
-            font-size: 11px;
-            font-weight: 700;
-            letter-spacing: 0.5px;
-        }
-
         .badge-nilai {
             display: inline-block;
             padding: 4px 14px;
@@ -462,7 +451,7 @@
                 max-width: 100%;
             }
 
-            .result-table { min-width: 1050px; }
+            .result-table { min-width: 900px; }
             .result-table th,
             .result-table td { padding: 10px 12px; font-size: 0.75rem; }
         }
@@ -480,7 +469,7 @@
                 <div class="logo-wrapper">
                     <img src="logo.png" alt="Logo" class="logo-img" onerror="this.src='https://placehold.co/100x100?text=Logo'">
                 </div>
-                 <h1>SELAMAT DATANG<p></p> DI SISTEM ASESSMENT TERINTEGRASI</h1>
+                <h1>SELAMAT DATANG<p></p> DI SISTEM ASESSMENT TERINTEGRASI</h1>
                 <h1>COMPUTER AND ANDROID BASED TEST (ABT)</h1>
                 <h1>KELAS 6</h1>
                 <div class="subtitle">SDN Gambirono 01 | Tahun Ajaran 2026/2027</div>
@@ -540,17 +529,7 @@
     <script src="js/firebase-config.js"></script>
 
     <script>
-        // ==================== KONSTANTA KODE ====================
-        const KODE_LABEL = {
-            'UH1': 'UH 1', 'UH2': 'UH 2', 'UH3': 'UH 3', 'UH4': 'UH 4',
-            'UH5': 'UH 5', 'UH6': 'UH 6', 'UH7': 'UH 7', 'UH8': 'UH 8',
-            'ATS1': 'ATS Ganjil',
-            'ASAS': 'ASAS Sem 1',
-            'ATS2': 'ATS Genap',
-            'ASAT': 'ASAT Sem 2',
-            'ASAJ': 'ASAJ'
-        };
-
+        // ==================== KONSTANTA ====================
         const KODE_URUTAN = {
             'UH1': 1, 'UH2': 2, 'UH3': 3, 'UH4': 4,
             'UH5': 5, 'UH6': 6, 'UH7': 7, 'UH8': 8,
@@ -630,7 +609,6 @@
                 const siswa = siswaDoc.data();
                 const siswaId = siswaDoc.id;
 
-                // Tampilkan info siswa di header
                 siswaInfo.innerHTML = `<strong>${escapeHtml(siswa.nama || '-')}</strong> · Kelas ${escapeHtml(siswa.kelas || '-')} · NIS: ${escapeHtml(siswa.nis || '-')}`;
 
                 // ========== CARI SEMUA JAWABAN SISWA ==========
@@ -650,7 +628,6 @@
                     const data = doc.data();
                     if (data.statusKoreksi !== 'selesai') return;
 
-                    // ✅ Kecualikan mapel "Uji Coba"
                     const mapel = data.mataPelajaran || '';
                     if (MAPEL_DIKECUALIKAN.includes(mapel)) return;
 
@@ -662,9 +639,7 @@
                     return;
                 }
 
-                // ========== KELOMPOKKAN PER MAPEL + KODE ==========
-                // ✅ Remidial & pengayaan sudah diproses → nilaiFinal yang dipakai
-                // ✅ Satu mapel + kode = 1 baris (nilai yang sudah final)
+                // ========== KELOMPOKKAN PER MAPEL + KODE (ambil terbaru) ==========
                 const mapelMap = {};
                 selesaiData.forEach(item => {
                     const mapel = item.mataPelajaran || 'Tanpa Mapel';
@@ -672,7 +647,6 @@
                     const key = `${mapel}__${kode}`;
                     const time = item.waktu?.toDate ? item.waktu.toDate() : new Date(0);
 
-                    // Ambil yang terbaru (yang sudah final setelah remidial/pengayaan)
                     if (!mapelMap[key] || time > mapelMap[key]._time) {
                         mapelMap[key] = {
                             ...item,
@@ -717,24 +691,20 @@
                     const totalPGK = data.totalPGK || 0;
                     const totalBS  = data.totalBS  || 0;
 
-                    // ✅ Gunakan nilaiFinal (hasil remidial/pengayaan yang sudah diproses)
                     const nilaiAkhir = (data.nilaiFinal !== undefined && data.nilaiFinal !== null)
                         ? data.nilaiFinal
                         : (data.nilaiAkhir || 0);
 
-                    // Format tanggal
                     const tanggal = data.waktu?.toDate
                         ? data.waktu.toDate().toLocaleDateString('id-ID', {
                             day: '2-digit', month: 'short', year: 'numeric'
                           })
                         : '-';
 
-                    // Badge kelas nilai
                     let nilaiClass = 'mid';
                     if (nilaiAkhir >= 70) nilaiClass = 'high';
                     else if (nilaiAkhir < 60) nilaiClass = 'low';
 
-                    // Statistik
                     totalNilai += nilaiAkhir;
                     jumlahData++;
                     if (nilaiAkhir > nilaiTertinggi) nilaiTertinggi = nilaiAkhir;
@@ -742,11 +712,11 @@
                     if (nilaiAkhir >= 70) jumlahTuntas++;
                     mapelUnik.add(data._mapel);
 
+                    // ✅ Kolom Kode Ujian DIHILANGKAN
                     rowsHtml += `
                         <tr>
                             <td>${index + 1}</td>
                             <td><strong>${escapeHtml(data._mapel)}</strong></td>
-                            <td><span class="badge-kode">${KODE_LABEL[data._kode] || data._kode}</span></td>
                             <td>${nilaiPG} / ${totalPG}</td>
                             <td>${nilaiPGK} / ${totalPGK}</td>
                             <td>${nilaiBS} / ${totalBS}</td>
@@ -789,7 +759,7 @@
                     </div>
                 `;
 
-                // ========== FILTER MAPEL & KODE ==========
+                // ========== FILTER MAPEL SAJA (tanpa kode) ==========
                 const mapelOptions = Array.from(mapelUnik)
                     .sort((a, b) => {
                         const ia = URUTAN_MAPEL.indexOf(a);
@@ -802,28 +772,16 @@
                     .map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`)
                     .join('');
 
-                // Kode yang muncul saja di filter
-                const kodeUnik = new Set(listKeys.map(k => mapelMap[k]._kode));
-                const kodeOptions = Object.keys(KODE_LABEL)
-                    .filter(k => kodeUnik.has(k))
-                    .sort((a, b) => (KODE_URUTAN[a] || 99) - (KODE_URUTAN[b] || 99))
-                    .map(k => `<option value="${k}">${KODE_LABEL[k]}</option>`)
-                    .join('');
-
                 const filterHtml = `
                     <div class="filter-row">
                         <select id="filterMapelHasil" onchange="filterTabelHasil()">
                             <option value="">📚 Semua Mata Pelajaran</option>
                             ${mapelOptions}
                         </select>
-                        <select id="filterKodeHasil" onchange="filterTabelHasil()">
-                            <option value="">📝 Semua Kode Ujian</option>
-                            ${kodeOptions}
-                        </select>
                     </div>
                 `;
 
-                // ========== TABEL ==========
+                // ========== TABEL (tanpa kolom Kode Ujian) ==========
                 const tableHtml = `
                     <div class="result-scroll">
                         <table class="result-table">
@@ -831,7 +789,6 @@
                                 <tr>
                                     <th>No</th>
                                     <th>Mata Pelajaran</th>
-                                    <th>Kode Ujian</th>
                                     <th>PG</th>
                                     <th>PGK</th>
                                     <th>BS</th>
@@ -879,20 +836,18 @@
             }
         }
 
-        // ==================== FILTER TABEL ====================
+        // ==================== FILTER TABEL (mapel saja) ====================
         function filterTabelHasil() {
             const filterMapel = document.getElementById('filterMapelHasil')?.value || '';
-            const filterKode = document.getElementById('filterKodeHasil')?.value || '';
             const tbody = document.getElementById('tabelHasilBody');
 
             if (!tbody || !window._hasilData) return;
 
             let filtered = window._hasilData;
             if (filterMapel) filtered = filtered.filter(d => d.mapel === filterMapel);
-            if (filterKode) filtered = filtered.filter(d => d.kode === filterKode);
 
             if (filtered.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:#64748b;padding:30px;">📭 Tidak ada data sesuai filter</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#64748b;padding:30px;">📭 Tidak ada data sesuai filter</td></tr>';
                 return;
             }
 
@@ -906,7 +861,6 @@
                     <tr>
                         <td>${i + 1}</td>
                         <td><strong>${escapeHtml(d.mapel)}</strong></td>
-                        <td><span class="badge-kode">${KODE_LABEL[d.kode] || d.kode}</span></td>
                         <td>${d.nilaiPG} / ${d.totalPG}</td>
                         <td>${d.nilaiPGK} / ${d.totalPGK}</td>
                         <td>${d.nilaiBS} / ${d.totalBS}</td>
