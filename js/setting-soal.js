@@ -1,28 +1,44 @@
 // ============================================================
-// setting-soal.js - REBUILD 2025 (MULTI-KELAS)
-// Setting ujian sekaligus untuk beberapa kelas
+// setting-soal.js - REBUILD 2025 (MULTI-KELAS + ANTI-DUPLIKAT)
 // ============================================================
 
 let examCache = null;
 let lastExamFetch = 0;
 const EXAM_CACHE_DURATION = 30000;
 
-// ==================== RENDER CHECKBOX KELAS (SETTING) ====================
+// ==================== TOAST ====================
+function showToast(message, type = 'success') {
+    const container = document.getElementById('toastContainer');
+    if (!container) {
+        if (type === 'error') alert(message);
+        return;
+    }
+    const toast = document.createElement('div');
+    toast.style.cssText = `
+        background: white; padding: 12px 20px; border-radius: 8px;
+        margin-bottom: 10px; box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+        display: flex; align-items: center; gap: 12px; min-width: 300px;
+        border-left: 4px solid ${type === 'success' ? '#28a745' : '#dc3545'};
+    `;
+    toast.innerHTML = `<span>${type === 'success' ? '✅' : '❌'}</span><span>${message}</span>`;
+    container.appendChild(toast);
+    setTimeout(() => toast.remove(), 3000);
+}
+
+// ==================== CHECKBOX KELAS (SETTING REGULER) ====================
 async function renderSettingKelasCheckbox() {
     const container = document.getElementById('settingKelasCheckboxList');
     if (!container) return;
 
     let listKelas = [];
-    if (typeof kelasCache !== 'undefined' && Array.isArray(kelasCache)) {
-        listKelas = kelasCache;
+    if (typeof window.kelasCache !== 'undefined' && Array.isArray(window.kelasCache) && window.kelasCache.length > 0) {
+        listKelas = window.kelasCache;
     } else {
         try {
-            const snap = await kelasRef
-                .where('status', '==', 'aktif')
-                .orderBy('tingkatan', 'asc')
-                .orderBy('namaKelas', 'asc')
-                .get();
+            const snap = await kelasRef.where('status', '==', 'aktif')
+                .orderBy('tingkatan', 'asc').orderBy('namaKelas', 'asc').get();
             snap.forEach(doc => listKelas.push(doc.data()));
+            window.kelasCache = listKelas;
         } catch (err) {
             console.error('Gagal load kelas untuk checkbox setting:', err);
         }
@@ -42,7 +58,7 @@ async function renderSettingKelasCheckbox() {
     `).join('');
 }
 
-// ==================== LOAD EXAM LIST ====================
+// ==================== LOAD EXAM LIST (REGULER) ====================
 async function loadExamList(forceRefresh = false) {
     const tbody = document.getElementById('examListBody');
     if (!tbody) return;
@@ -75,7 +91,6 @@ async function loadExamList(forceRefresh = false) {
     }
 }
 
-// ==================== RENDER EXAM TABLE ====================
 function renderExamTable(exams, tbody) {
     if (!exams || exams.length === 0) {
         tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;">Tidak ada ujian aktif</td></tr>';
@@ -106,7 +121,6 @@ function renderExamTable(exams, tbody) {
     });
 }
 
-// ==================== DEACTIVATE ====================
 async function deactivateExam(examId) {
     if (!confirm('Nonaktifkan ujian ini?')) return;
     try {
@@ -122,18 +136,16 @@ async function deactivateExam(examId) {
     }
 }
 
-// ==================== FORM SUBMIT (MULTI-KELAS) ====================
+// ==================== FORM SUBMIT SETTING REGULER ====================
 const examSettingForm = document.getElementById('examSettingForm');
 if (examSettingForm) {
     examSettingForm.addEventListener('submit', async (e) => {
         e.preventDefault();
-
         if (typeof examsRef === 'undefined') {
             showToast('Error: examsRef tidak terdefinisi', 'error');
             return;
         }
 
-        // Ambil kelas terpilih
         const checkedBoxes = document.querySelectorAll('.setting-kelas-checkbox:checked');
         const selectedKelas = Array.from(checkedBoxes).map(cb => cb.value);
         const mapel = document.getElementById('settingMapel').value;
@@ -165,17 +177,12 @@ if (examSettingForm) {
                 jumlahSoal: { pg: jmlPG, pgk: jmlPGK, bs: jmlBS },
                 nilaiPerSoal: { pg: nilaiPG, pgk: nilaiPGK, bs: nilaiBS },
                 totalNilaiMaksimal: {
-                    pg: totalNilaiPG,
-                    pgk: totalNilaiPGK,
-                    bs: totalNilaiBS,
+                    pg: totalNilaiPG, pgk: totalNilaiPGK, bs: totalNilaiBS,
                     keseluruhan: totalNilaiPG + totalNilaiPGK + totalNilaiBS
                 },
-                durasi,
-                aktif: true,
+                durasi, aktif: true,
                 updatedAt: firebase.firestore.FieldValue.serverTimestamp()
             };
-
-            const results = [];
 
             for (const kelas of selectedKelas) {
                 const examQuery = await examsRef
@@ -184,28 +191,18 @@ if (examSettingForm) {
                     .get();
 
                 if (!examQuery.empty) {
-                    await examsRef.doc(examQuery.docs[0].id).update({
-                        ...baseData,
-                        kelas
-                    });
-                    results.push(`🔄 ${kelas}: diupdate`);
+                    await examsRef.doc(examQuery.docs[0].id).update({ ...baseData, kelas });
                 } else {
                     await examsRef.add({
-                        ...baseData,
-                        kelas,
+                        ...baseData, kelas,
                         createdAt: firebase.firestore.FieldValue.serverTimestamp()
                     });
-                    results.push(`✅ ${kelas}: dibuat`);
                 }
             }
 
             showToast(`Setting ujian disimpan untuk ${selectedKelas.length} kelas`, 'success');
-            console.log('Setting ujian multi-kelas:', results);
-
-            // Reset form
             examSettingForm.reset();
             document.querySelectorAll('.setting-kelas-checkbox').forEach(cb => cb.checked = false);
-
             loadExamList(true);
         } catch (error) {
             console.error('Error saving exam setting:', error);
@@ -214,33 +211,243 @@ if (examSettingForm) {
     });
 }
 
-// ==================== INIT ====================
-if (document.getElementById('examListBody')) {
-    setTimeout(() => {
-        loadExamList();
-        renderSettingKelasCheckbox();
-    }, 500);
-}
+// ==================== CHECKBOX KELAS (SETTING REMEDIAL) ====================
+async function renderRemedialSettingKelasCheckbox() {
+    const container = document.getElementById('remedialSettingKelasCheckboxList');
+    if (!container) return;
 
-// expose
-window.renderSettingKelasCheckbox = renderSettingKelasCheckbox;
-
-// ==================== TOAST ====================
-function showToast(message, type = 'success') {
-    const container = document.getElementById('toastContainer');
-    if (!container) {
-        if (type === 'error') alert(message);
+    if (typeof kelasRef === 'undefined') {
+        container.innerHTML = '<em style="color:#dc2626;">Error: kelasRef tidak didefinisikan</em>';
         return;
     }
 
-    const toast = document.createElement('div');
-    toast.style.cssText = `
-        background: white; padding: 12px 20px; border-radius: 8px;
-        margin-bottom: 10px; box-shadow: 0 4px 12px rgba(0,0,0,0.15);
-        display: flex; align-items: center; gap: 12px; min-width: 300px;
-        border-left: 4px solid ${type === 'success' ? '#28a745' : '#dc3545'};
-    `;
-    toast.innerHTML = `<span>${type === 'success' ? '✅' : '❌'}</span><span>${message}</span>`;
-    container.appendChild(toast);
-    setTimeout(() => toast.remove(), 3000);
+    let listKelas = [];
+    if (typeof window.kelasCache !== 'undefined' && Array.isArray(window.kelasCache) && window.kelasCache.length > 0) {
+        listKelas = window.kelasCache;
+    } else {
+        try {
+            const snap = await kelasRef.where('status', '==', 'aktif')
+                .orderBy('tingkatan', 'asc').orderBy('namaKelas', 'asc').get();
+            snap.forEach(doc => listKelas.push(doc.data()));
+            window.kelasCache = listKelas;
+        } catch (err) {
+            console.error(err);
+            container.innerHTML = '<em style="color:#dc2626;">Gagal memuat kelas</em>';
+            return;
+        }
+    }
+
+    if (listKelas.length === 0) { 
+        container.innerHTML = '<em>Tidak ada kelas aktif</em>'; 
+        return; 
+    }
+
+    container.innerHTML = listKelas.map(k => `
+        <label style="display:flex;align-items:center;gap:8px;padding:6px 4px;cursor:pointer;border-bottom:1px solid #f1f5f9;">
+            <input type="checkbox" class="remedial-setting-kelas-checkbox"
+                   value="${escapeHtml(k.namaKelas)}"
+                   style="width:18px;height:18px;cursor:pointer;">
+            <span>${escapeHtml(k.namaKelas)} — Kelas ${k.tingkatan} SD</span>
+        </label>
+    `).join('');
 }
+
+// ==================== LOAD LIST (REMEDIAL) ====================
+async function loadRemedialExamList() {
+    const tbody = document.getElementById('remedialExamListBody');
+    if (!tbody) return;
+
+    if (typeof remedialExamsRef === 'undefined') {
+        tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:#dc2626;">Error: remedialExamsRef belum didefinisikan. Cek firebase-config.js</td></tr>`;
+        return;
+    }
+
+    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;">Loading...</td></tr>';
+
+    try {
+        const snap = await remedialExamsRef.where('aktif', '==', true).get();
+        const list = [];
+        snap.forEach(doc => list.push({ id: doc.id, ...doc.data() }));
+
+        if (list.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;">Belum ada setting remedial</td></tr>';
+            return;
+        }
+
+        list.sort((a, b) =>
+            (a.mataPelajaran || '').localeCompare(b.mataPelajaran || '', 'id') ||
+            (a.kelas || '').localeCompare(b.kelas || '', 'id')
+        );
+
+        tbody.innerHTML = list.map((exam, i) => {
+            const jml = exam.jumlahSoal || {};
+            const totalSoal = (jml.pg || 0) + (jml.pgk || 0) + (jml.bs || 0);
+            const badge = exam.jalur === 'remedial'
+                ? '<span style="background:#dc2626;color:white;padding:2px 8px;border-radius:12px;font-size:11px;">🔴 Remedial</span>'
+                : '<span style="background:#059669;color:white;padding:2px 8px;border-radius:12px;font-size:11px;">🟢 Pengayaan</span>';
+
+            return `<tr>
+                <td>${i + 1}</td>
+                <td>${badge}</td>
+                <td>${exam.kelas || '-'}</td>
+                <td>${exam.mataPelajaran || '-'}</td>
+                <td>${totalSoal} soal (PG:${jml.pg||0}, PGK:${jml.pgk||0}, BS:${jml.bs||0})</td>
+                <td>${exam.durasi || 30} menit</td>
+                <td><span class="status-badge status-selesai">✅ Aktif</span></td>
+                <td>
+                    <button onclick="deactivateRemedialExam('${exam.id}')"
+                            style="background:#dc3545;color:white;border:none;padding:4px 8px;border-radius:4px;cursor:pointer;font-size:12px;">
+                        🔴 Nonaktifkan
+                    </button>
+                </td>
+            </tr>`;
+        }).join('');
+    } catch (error) {
+        console.error(error);
+        tbody.innerHTML = `<tr><td colspan="8" style="color:red;">Error: ${error.message}</td></tr>`;
+    }
+}
+
+async function deactivateRemedialExam(examId) {
+    if (typeof remedialExamsRef === 'undefined') {
+        showToast('Error: remedialExamsRef belum didefinisikan', 'error');
+        return;
+    }
+    if (!confirm('Nonaktifkan ujian remedial/pengayaan ini?')) return;
+    try {
+        await remedialExamsRef.doc(examId).update({
+            aktif: false,
+            deactivatedAt: firebase.firestore.FieldValue.serverTimestamp()
+        });
+        showToast('✅ Dinonaktifkan', 'success');
+        loadRemedialExamList();
+    } catch (error) {
+        showToast('❌ Gagal: ' + error.message, 'error');
+    }
+}
+
+// ==================== SIMPAN SETTING REMEDIAL (ANTI-DUPLIKAT) ====================
+async function simpanSettingRemedial() {
+    if (typeof remedialExamsRef === 'undefined') {
+        showToast('Error: remedialExamsRef tidak terdefinisi', 'error');
+        return;
+    }
+
+    const jalur = document.getElementById('remedialJalur').value;
+    const mapel = document.getElementById('remedialSettingMapel').value;
+    const checkedBoxes = document.querySelectorAll('.remedial-setting-kelas-checkbox:checked');
+    const selectedKelas = Array.from(checkedBoxes).map(cb => cb.value);
+
+    const jmlPG  = parseInt(document.getElementById('remedialJmlPG').value)  || 0;
+    const jmlPGK = parseInt(document.getElementById('remedialJmlPGK').value) || 0;
+    const jmlBS  = parseInt(document.getElementById('remedialJmlBS').value)  || 0;
+    const nilaiPG  = parseInt(document.getElementById('remedialNilaiPG').value)  || 1;
+    const nilaiPGK = parseInt(document.getElementById('remedialNilaiPGK').value) || 2;
+    const nilaiBS  = parseInt(document.getElementById('remedialNilaiBS').value)  || 2;
+    const durasi   = parseInt(document.getElementById('remedialDurasi').value)   || 30;
+
+    if (!jalur || !mapel || selectedKelas.length === 0) {
+        showToast('Lengkapi jalur, mapel, dan kelas!', 'error');
+        return;
+    }
+    if (jmlPG === 0 && jmlPGK === 0 && jmlBS === 0) {
+        showToast('Minimal harus ada 1 soal!', 'error');
+        return;
+    }
+
+    try {
+        const baseData = {
+            mataPelajaran: mapel, jalur,
+            jumlahSoal: { pg: jmlPG, pgk: jmlPGK, bs: jmlBS },
+            nilaiPerSoal: { pg: nilaiPG, pgk: nilaiPGK, bs: nilaiBS },
+            totalNilaiMaksimal: {
+                pg: jmlPG * nilaiPG, 
+                pgk: jmlPGK * nilaiPGK, 
+                bs: jmlBS * nilaiBS,
+                keseluruhan: (jmlPG * nilaiPG) + (jmlPGK * nilaiPGK) + (jmlBS * nilaiBS)
+            },
+            durasi, 
+            aktif: true,
+            updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+        };
+
+        let count = 0;
+        for (const kelas of selectedKelas) {
+            // KUNCI ANTI DUPLIKAT: Buat ID Unik berdasarkan kelas dan mapel
+            const safeId = `remedial_${kelas}_${mapel.replace(/\s+/g, '_')}`.replace(/[^a-zA-Z0-9_]/g, '');
+            const docRef = remedialExamsRef.doc(safeId);
+            
+            // Cek apakah ID tersebut sudah ada di database
+            const docSnap = await docRef.get();
+
+            if (docSnap.exists) {
+                // Jika sudah ada, UPDATE datanya (jangan buat baru)
+                await docRef.update(baseData);
+            } else {
+                // Jika belum ada, BUAT BARU
+                await docRef.set({
+                    ...baseData, 
+                    kelas,
+                    createdAt: firebase.firestore.FieldValue.serverTimestamp()
+                });
+            }
+            count++;
+        }
+
+        showToast(`✅ Setting disimpan/diperbarui untuk ${count} kelas`, 'success');
+        
+        // Reset Form
+        document.getElementById('remedialJalur').value = '';
+        document.getElementById('remedialSettingMapel').value = '';
+        document.querySelectorAll('.remedial-setting-kelas-checkbox').forEach(cb => cb.checked = false);
+        
+        // Reload tabel
+        loadRemedialExamList();
+    } catch (error) {
+        console.error(error);
+        showToast('❌ Gagal: ' + error.message, 'error');
+    }
+}
+
+async function hapusSemuaExamRemedial() {
+    if (!confirm('⚠️ Yakin ingin menghapus SEMUA setting ujian remedial/pengayaan?')) return;
+    
+    try {
+        const snap = await remedialExamsRef.get();
+        const batch = db.batch();
+        snap.forEach(doc => batch.delete(doc.ref));
+        await batch.commit();
+        
+        showToast('✅ Semua setting berhasil dihapus', 'success');
+        loadRemedialExamList();
+    } catch (error) {
+        showToast('❌ Gagal menghapus: ' + error.message, 'error');
+    }
+}
+
+// ==================== INIT ====================
+document.addEventListener('DOMContentLoaded', () => {
+    if (document.getElementById('examListBody')) {
+        setTimeout(() => {
+            loadExamList();
+            renderSettingKelasCheckbox();
+        }, 500);
+    }
+
+    if (document.getElementById('remedialExamListBody')) {
+        setTimeout(() => {
+            loadRemedialExamList();
+            renderRemedialSettingKelasCheckbox();
+        }, 600);
+    }
+});
+
+// ==================== EXPOSE ====================
+window.renderSettingKelasCheckbox = renderSettingKelasCheckbox;
+window.loadExamList = loadExamList;
+window.deactivateExam = deactivateExam;
+window.renderRemedialSettingKelasCheckbox = renderRemedialSettingKelasCheckbox;
+window.loadRemedialExamList = loadRemedialExamList;
+window.deactivateRemedialExam = deactivateRemedialExam;
+window.simpanSettingRemedial = simpanSettingRemedial;
+window.hapusSemuaExamRemedial = hapusSemuaExamRemedial;

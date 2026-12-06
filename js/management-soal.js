@@ -1,13 +1,11 @@
 // ============================================================
-// management-soal.js - REBUILD 2025 (MULTI-KELAS)
-// Upload soal sekaligus ke beberapa kelas
+// management-soal.js - REBUILD 2025 (MULTI-KELAS + REMEDIAL)
 // ============================================================
 
 let soalCache = null;
 let lastSoalFetch = 0;
 const SOAL_CACHE_DURATION = 30000;
 
-// ==================== HELPER ====================
 function escapeHtml(text) {
     if (!text) return '';
     const div = document.createElement('div');
@@ -15,26 +13,21 @@ function escapeHtml(text) {
     return div.innerHTML;
 }
 
-// ==================== RENDER CHECKBOX KELAS (UPLOAD) ====================
+// ==================== CHECKBOX KELAS (UPLOAD REGULER) ====================
 async function renderUploadKelasCheckbox() {
     const container = document.getElementById('uploadKelasCheckboxList');
     if (!container) return;
 
-    // Gunakan cache kelas jika tersedia
     let listKelas = [];
-    if (typeof kelasCache !== 'undefined' && Array.isArray(kelasCache)) {
-        listKelas = kelasCache;
+    if (typeof window.kelasCache !== 'undefined' && Array.isArray(window.kelasCache) && window.kelasCache.length > 0) {
+        listKelas = window.kelasCache;
     } else {
         try {
-            const snap = await kelasRef
-                .where('status', '==', 'aktif')
-                .orderBy('tingkatan', 'asc')
-                .orderBy('namaKelas', 'asc')
-                .get();
+            const snap = await kelasRef.where('status', '==', 'aktif')
+                .orderBy('tingkatan', 'asc').orderBy('namaKelas', 'asc').get();
             snap.forEach(doc => listKelas.push(doc.data()));
-        } catch (err) {
-            console.error('Gagal load kelas untuk checkbox:', err);
-        }
+            window.kelasCache = listKelas;
+        } catch (err) { console.error('Gagal load kelas:', err); }
     }
 
     if (listKelas.length === 0) {
@@ -51,28 +44,36 @@ async function renderUploadKelasCheckbox() {
     `).join('');
 }
 
-// ==================== LOAD SOAL ====================
+// ==================== LOAD SOAL (REGULER / REMEDIAL / PENGAYAAN) ====================
 async function loadSoal(forceRefresh = false) {
+    const jenis = document.getElementById('filterJenisSoal')?.value || 'reguler';
     const kelas = document.getElementById('filterKelasSoal')?.value;
     const mapel = document.getElementById('filterMapelSoal')?.value;
     const tbody = document.getElementById('soalTableBody');
     if (!tbody) return;
 
     const now = Date.now();
-    const cacheKey = `soal_${kelas || 'all'}_${mapel || 'all'}`;
+    const cacheKey = `${jenis}_${kelas || 'all'}_${mapel || 'all'}`;
 
     if (!forceRefresh && soalCache && soalCache.key === cacheKey &&
         (now - lastSoalFetch) < SOAL_CACHE_DURATION) {
-        renderSoalTable(soalCache.data, tbody);
+        renderSoalTable(soalCache.data, tbody, jenis);
         return;
     }
 
     tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;">Loading...</td></tr>';
 
     try {
-        let query = questionsRef;
+        const ref = jenis === 'reguler' ? questionsRef : remedialQuestionsRef;
+        if (typeof ref === 'undefined') {
+            tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:red;">Error: collection ${jenis} tidak terdefinisi</td></tr>`;
+            return;
+        }
+
+        let query = ref;
         if (kelas) query = query.where('kelas', '==', kelas);
         if (mapel) query = query.where('mataPelajaran', '==', mapel);
+        if (jenis !== 'reguler') query = query.where('jalur', '==', jenis);
 
         const snapshot = await query.get();
         const soals = [];
@@ -82,17 +83,16 @@ async function loadSoal(forceRefresh = false) {
         soalCache = { key: cacheKey, data: soals };
         lastSoalFetch = now;
 
-        renderSoalTable(soals, tbody);
+        renderSoalTable(soals, tbody, jenis);
     } catch (error) {
         console.error('Error loading soal:', error);
         tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:red;">Error: ${error.message}</td></tr>`;
     }
 }
 
-// ==================== RENDER TABLE ====================
-function renderSoalTable(soals, tbody) {
+function renderSoalTable(soals, tbody, jenis = 'reguler') {
     if (!soals || soals.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;">Tidak ada data soal</td></tr>';
+        tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;">Tidak ada data soal ${jenis}</td></tr>`;
         return;
     }
 
@@ -117,14 +117,13 @@ function renderSoalTable(soals, tbody) {
         row.insertCell(5).innerHTML = gambarHtml;
 
         row.insertCell(6).innerHTML = `
-            <button onclick="deleteSoal('${soal.id}')"
+            <button onclick="deleteSoal('${soal.id}', '${jenis}')"
                     style="background:#dc3545;color:white;border:none;padding:4px 8px;border-radius:4px;cursor:pointer;">
                 🗑 Hapus
             </button>`;
     });
 }
 
-// ==================== BADGE ====================
 function getTipeBadge(tipe) {
     const badges = {
         pg: '<span style="background:#007bff;color:white;padding:2px 8px;border-radius:12px;font-size:11px;">📝 Pilihan Ganda</span>',
@@ -134,11 +133,11 @@ function getTipeBadge(tipe) {
     return badges[tipe] || tipe || '-';
 }
 
-// ==================== DELETE ====================
-async function deleteSoal(soalId) {
+async function deleteSoal(soalId, jenis = 'reguler') {
     if (!confirm('Apakah Anda yakin ingin menghapus soal ini?')) return;
     try {
-        await questionsRef.doc(soalId).delete();
+        const ref = jenis === 'reguler' ? questionsRef : remedialQuestionsRef;
+        await ref.doc(soalId).delete();
         showToast('✅ Soal berhasil dihapus', 'success');
         loadSoal(true);
     } catch (error) {
@@ -146,52 +145,44 @@ async function deleteSoal(soalId) {
         showToast('❌ Gagal menghapus soal', 'error');
     }
 }
-// ==================== DELETE SEMUA SOAL BERDASARKAN FILTER ====================
+
 async function deleteSoalByFilter() {
+    const jenis = document.getElementById('filterJenisSoal')?.value || 'reguler';
     const kelas = document.getElementById('filterKelasSoal')?.value;
     const mapel = document.getElementById('filterMapelSoal')?.value;
 
-    // Validasi: wajib pilih minimal kelas atau mapel
     if (!kelas && !mapel) {
         showToast('⚠️ Pilih minimal Kelas atau Mata Pelajaran terlebih dahulu!', 'error');
         return;
     }
 
-    // Buat label konfirmasi yang jelas
     const labelKelas = kelas || 'SEMUA KELAS';
     const labelMapel = mapel || 'SEMUA MAPEL';
+    const labelJenis = jenis === 'reguler' ? 'REGULER' : jenis.toUpperCase();
 
-    // Konfirmasi pertama
-    const pesan1 = `⚠️ PERINGATAN!\n\nAnda akan menghapus SELURUH soal dengan filter:\n• Kelas: ${labelKelas}\n• Mapel: ${labelMapel}\n\nApakah Anda yakin?`;
-    if (!confirm(pesan1)) return;
-
-    // Konfirmasi kedua (double confirm untuk keamanan)
-    if (!confirm(`🔴 KONFIRMASI TERAKHIR\n\nTindakan ini TIDAK BISA DIBATALKAN.\n\nHapus semua soal ${labelMapel} untuk ${labelKelas}?`)) return;
+    if (!confirm(`⚠️ PERINGATAN!\n\nHapus SELURUH soal ${labelJenis}:\n• Kelas: ${labelKelas}\n• Mapel: ${labelMapel}\n\nLanjutkan?`)) return;
+    if (!confirm(`🔴 KONFIRMASI TERAKHIR\n\nTindakan ini TIDAK BISA DIBATALKAN.\nHapus semua soal ${labelJenis} ${labelMapel} untuk ${labelKelas}?`)) return;
 
     try {
-        // Query sesuai filter
-        let query = questionsRef;
+        const ref = jenis === 'reguler' ? questionsRef : remedialQuestionsRef;
+        let query = ref;
         if (kelas) query = query.where('kelas', '==', kelas);
         if (mapel) query = query.where('mataPelajaran', '==', mapel);
+        if (jenis !== 'reguler') query = query.where('jalur', '==', jenis);
 
         showToast('⏳ Memproses penghapusan...', 'info');
-
         const snapshot = await query.get();
 
         if (snapshot.empty) {
-            showToast('ℹ️ Tidak ada soal yang cocok dengan filter', 'info');
+            showToast('ℹ️ Tidak ada soal cocok filter', 'info');
             return;
         }
 
-        const total = snapshot.size;
-
-        // Firestore batch max 500 — pecah jika lebih
         const docs = [];
         snapshot.forEach(doc => docs.push(doc.ref));
 
         let deleted = 0;
-        const BATCH_SIZE = 450; // aman di bawah limit 500
-
+        const BATCH_SIZE = 450;
         for (let i = 0; i < docs.length; i += BATCH_SIZE) {
             const batch = db.batch();
             const chunk = docs.slice(i, i + BATCH_SIZE);
@@ -200,11 +191,10 @@ async function deleteSoalByFilter() {
             deleted += chunk.length;
         }
 
-        // Reset cache supaya tabel refresh
         soalCache = null;
         lastSoalFetch = 0;
 
-        showToast(`✅ Berhasil menghapus ${deleted} soal`, 'success');
+        showToast(`✅ Berhasil menghapus ${deleted} soal ${labelJenis}`, 'success');
         loadSoal(true);
     } catch (error) {
         console.error('Error deleting soal by filter:', error);
@@ -212,189 +202,67 @@ async function deleteSoalByFilter() {
     }
 }
 
-// expose
 window.deleteSoalByFilter = deleteSoalByFilter;
 
-// ==================== DOWNLOAD TEMPLATE ====================
-function downloadTemplateSoal() {
+// ==================== TEMPLATE DOWNLOAD ====================
+function buildTemplateWorkbook() {
     const templateData = [
-        {
-            Tipe: 'pg',
-            Soal: 'Ibu kota Indonesia adalah...',
-            Pilihan_A: 'Jakarta', Pilihan_B: 'Bandung',
-            Pilihan_C: 'Surabaya', Pilihan_D: 'Medan', Pilihan_E: '',
-            Kunci: 'A', Gambar: ''
-        },
-        {
-            Tipe: 'pgk',
-            Soal: 'Pilih semua bilangan prima (jawaban lebih dari 1)',
-            Pilihan_A: '2', Pilihan_B: '3', Pilihan_C: '4',
-            Pilihan_D: '5', Pilihan_E: '6',
-            Kunci: 'A,B,D', Gambar: ''
-        }
+        { Tipe: 'pg', Soal: 'Ibu kota Indonesia adalah...', Pilihan_A: 'Jakarta', Pilihan_B: 'Bandung', Pilihan_C: 'Surabaya', Pilihan_D: 'Medan', Pilihan_E: '', Kunci: 'A', Gambar: '' },
+        { Tipe: 'pgk', Soal: 'Pilih bilangan prima (jawaban > 1)', Pilihan_A: '2', Pilihan_B: '3', Pilihan_C: '4', Pilihan_D: '5', Pilihan_E: '6', Kunci: 'A,B,D', Gambar: '' }
     ];
-
     const templateBS = [
-        {
-            Tipe: 'bs',
-            Soal: 'Tentukan Benar atau Salah pernyataan berikut',
-            Pernyataan_1: 'Matahari terbit dari timur', Kunci_1: 'B',
-            Pernyataan_2: 'Bumi berbentuk datar', Kunci_2: 'S',
-            Pernyataan_3: 'Air mendidih pada suhu 100°C', Kunci_3: 'B',
-            Pernyataan_4: '', Kunci_4: '',
-            Pernyataan_5: '', Kunci_5: '',
-            Gambar: ''
-        }
+        { Tipe: 'bs', Soal: 'Tentukan Benar/Salah', Pernyataan_1: 'Matahari terbit dari timur', Kunci_1: 'B', Pernyataan_2: 'Bumi datar', Kunci_2: 'S', Pernyataan_3: '', Kunci_3: '', Pernyataan_4: '', Kunci_4: '', Pernyataan_5: '', Kunci_5: '', Gambar: '' }
     ];
-
     const wb = XLSX.utils.book_new();
-
     const ws1 = XLSX.utils.json_to_sheet(templateData);
     ws1['!cols'] = [{wch:8},{wch:50},{wch:20},{wch:20},{wch:20},{wch:20},{wch:20},{wch:15},{wch:30}];
     XLSX.utils.book_append_sheet(wb, ws1, 'PG & PGK');
-
     const ws2 = XLSX.utils.json_to_sheet(templateBS);
     ws2['!cols'] = [{wch:8},{wch:50},{wch:30},{wch:8},{wch:30},{wch:8},{wch:30},{wch:8},{wch:30},{wch:8},{wch:30},{wch:8},{wch:30}];
     XLSX.utils.book_append_sheet(wb, ws2, 'Benar-Salah');
+    return wb;
+}
 
+function downloadTemplateSoal() {
+    const wb = buildTemplateWorkbook();
     XLSX.writeFile(wb, 'template_soal.xlsx');
     showToast('📥 Template soal berhasil diunduh', 'success');
 }
 
-// ==================== HANDLE UPLOAD (MULTI-KELAS) ====================
+function downloadTemplateRemedial() {
+    const wb = buildTemplateWorkbook();
+    XLSX.writeFile(wb, 'template_soal_remedial_pengayaan.xlsx');
+    showToast('📥 Template remedial berhasil diunduh', 'success');
+}
+
+// ==================== HANDLE UPLOAD REGULER ====================
 async function handleSoalUpload(inputElement) {
-    let file = null;
+    const file = inputElement?.files?.[0];
+    if (!file) { showToast('Pilih file dulu!', 'error'); return; }
 
-    if (inputElement?.target) {
-        file = inputElement.target.files[0];
-        inputElement = inputElement.target;
-    } else if (inputElement?.files) {
-        file = inputElement.files[0];
-    } else if (inputElement?.currentTarget) {
-        file = inputElement.currentTarget.files[0];
-        inputElement = inputElement.currentTarget;
-    }
-
-    if (!file) {
-        showToast('Pilih file terlebih dahulu!', 'error');
-        if (inputElement) inputElement.value = '';
-        return;
-    }
-
-    // Ambil kelas terpilih dari checkbox
     const checkedBoxes = document.querySelectorAll('.upload-kelas-checkbox:checked');
     const selectedKelas = Array.from(checkedBoxes).map(cb => cb.value);
     const mapel = document.getElementById('uploadMapel')?.value;
 
-    if (selectedKelas.length === 0) {
-        showToast('Pilih minimal satu kelas!', 'error');
-        if (inputElement) inputElement.value = '';
-        return;
-    }
-    if (!mapel) {
-        showToast('Pilih mata pelajaran dulu!', 'error');
-        if (inputElement) inputElement.value = '';
-        return;
-    }
-
-    const validExt = ['.xlsx', '.xls', '.csv'];
-    if (!validExt.some(ext => file.name.toLowerCase().endsWith(ext))) {
-        showToast('File harus Excel (.xlsx, .xls, .csv)', 'error');
-        if (inputElement) inputElement.value = '';
-        return;
-    }
+    if (selectedKelas.length === 0) { showToast('Pilih minimal satu kelas!', 'error'); inputElement.value = ''; return; }
+    if (!mapel) { showToast('Pilih mata pelajaran!', 'error'); inputElement.value = ''; return; }
 
     showToast('📤 Memproses file...', 'info');
 
     const reader = new FileReader();
     reader.onload = async function (e) {
         try {
-            const data = new Uint8Array(e.target.result);
-            const workbook = XLSX.read(data, { type: 'array' });
-
-            // Parse SEMUA sheet terlebih dahulu menjadi array soal
-            const parsedSoals = [];
-
-            for (const sheetName of workbook.SheetNames) {
-                const sheet = workbook.Sheets[sheetName];
-                const jsonData = XLSX.utils.sheet_to_json(sheet);
-
-                for (const row of jsonData) {
-                    if (!row.Tipe || !row.Soal) continue;
-
-                    const tipe = String(row.Tipe).toLowerCase().trim();
-                    let soalData = null;
-
-                    if (tipe === 'pg') {
-                        soalData = {
-                            tipe,
-                            soal: row.Soal,
-                            gambar: row.Gambar || '',
-                            pilihan: [
-                                row.Pilihan_A || '', row.Pilihan_B || '',
-                                row.Pilihan_C || '', row.Pilihan_D || ''
-                            ],
-                            kunci: (row.Kunci || '').toUpperCase().trim(),
-                            gambarPilihan: {}
-                        };
-                        ['A','B','C','D'].forEach(ab => {
-                            if (row[`Gambar_${ab}`]) soalData.gambarPilihan[ab] = row[`Gambar_${ab}`];
-                        });
-                    } else if (tipe === 'pgk') {
-                        soalData = {
-                            tipe,
-                            soal: row.Soal,
-                            gambar: row.Gambar || '',
-                            pilihan: [
-                                row.Pilihan_A || '', row.Pilihan_B || '',
-                                row.Pilihan_C || '', row.Pilihan_D || '',
-                                row.Pilihan_E || ''
-                            ],
-                            kunci: String(row.Kunci || '').split(',')
-                                .map(k => k.toUpperCase().trim())
-                                .filter(k => k !== ''),
-                            gambarPilihan: {}
-                        };
-                        ['A','B','C','D','E'].forEach(ab => {
-                            if (row[`Gambar_${ab}`]) soalData.gambarPilihan[ab] = row[`Gambar_${ab}`];
-                        });
-                    } else if (tipe === 'bs') {
-                        const pernyataanBS = [];
-                        let i = 1;
-                        while (row[`Pernyataan_${i}`] && i <= 10) {
-                            pernyataanBS.push({
-                                text: row[`Pernyataan_${i}`],
-                                kunci: (row[`Kunci_${i}`] || '').toUpperCase().trim()
-                            });
-                            i++;
-                        }
-                        if (pernyataanBS.length === 0) continue;
-                        soalData = {
-                            tipe,
-                            soal: row.Soal,
-                            gambar: row.Gambar || '',
-                            pilihan: [],
-                            kunci: '',
-                            pernyataanBS
-                        };
-                    }
-
-                    if (soalData) parsedSoals.push(soalData);
-                }
-            }
-
+            const parsedSoals = parseExcelSoal(e.target.result);
             if (parsedSoals.length === 0) {
-                showToast('❌ Tidak ada soal valid di file Excel.', 'error');
-                if (inputElement) inputElement.value = '';
+                showToast('❌ Tidak ada soal valid', 'error');
+                inputElement.value = '';
                 return;
             }
 
-            // ========== SIMPAN KE SETIAP KELAS TERPILIH ==========
             const batch = db.batch();
             let totalSaved = 0;
 
             for (const kelas of selectedKelas) {
-                // Cari nomor terakhir untuk kelas ini
                 const existingQuery = await questionsRef
                     .where('kelas', '==', kelas)
                     .where('mataPelajaran', '==', mapel)
@@ -410,9 +278,7 @@ async function handleSoalUpload(inputElement) {
                     lastNomor++;
                     const newRef = questionsRef.doc();
                     batch.set(newRef, {
-                        ...soal,
-                        kelas,
-                        mataPelajaran: mapel,
+                        ...soal, kelas, mataPelajaran: mapel,
                         examId: `${mapel}_${kelas}`.replace(/\s+/g, '_'),
                         nomor: lastNomor,
                         createdAt: firebase.firestore.FieldValue.serverTimestamp()
@@ -422,40 +288,179 @@ async function handleSoalUpload(inputElement) {
             }
 
             await batch.commit();
+            showToast(`✅ ${totalSaved} soal tersimpan (${parsedSoals.length} × ${selectedKelas.length} kelas)`, 'success');
 
-            const perKelas = parsedSoals.length;
-            showToast(
-                `✅ ${totalSaved} soal tersimpan (${perKelas} soal × ${selectedKelas.length} kelas)`,
-                'success'
-            );
-
-            // Reset form
             document.querySelectorAll('.upload-kelas-checkbox').forEach(cb => cb.checked = false);
-            if (inputElement) inputElement.value = '';
-
+            inputElement.value = '';
             closeUploadSoalModal();
             loadSoal(true);
-
         } catch (error) {
             console.error('Error processing file:', error);
             showToast('❌ ' + error.message, 'error');
-            if (inputElement) inputElement.value = '';
+            inputElement.value = '';
         }
     };
-
-    reader.onerror = function () {
-        showToast('Gagal membaca file', 'error');
-        if (inputElement) inputElement.value = '';
-    };
-
+    reader.onerror = () => { showToast('Gagal membaca file', 'error'); inputElement.value = ''; };
     reader.readAsArrayBuffer(file);
+}
+
+// ==================== HANDLE UPLOAD REMEDIAL ====================
+async function handleRemedialSoalUpload(inputElement) {
+    const file = inputElement?.files?.[0];
+    if (!file) { showToast('Pilih file dulu!', 'error'); return; }
+
+    const jalur = document.getElementById('uploadJalur')?.value;
+    const mapel = document.getElementById('uploadMapelRemedial')?.value;
+    const checkedBoxes = document.querySelectorAll('.upload-remedial-kelas-checkbox:checked');
+    const selectedKelas = Array.from(checkedBoxes).map(cb => cb.value);
+
+    if (!jalur) { showToast('Pilih jalur!', 'error'); inputElement.value = ''; return; }
+    if (!mapel) { showToast('Pilih mapel!', 'error'); inputElement.value = ''; return; }
+    if (selectedKelas.length === 0) { showToast('Pilih minimal satu kelas!', 'error'); inputElement.value = ''; return; }
+
+    showToast('📤 Memproses file...', 'info');
+
+    const reader = new FileReader();
+    reader.onload = async function (e) {
+        try {
+            const parsedSoals = parseExcelSoal(e.target.result);
+            if (parsedSoals.length === 0) {
+                showToast('❌ Tidak ada soal valid', 'error');
+                inputElement.value = '';
+                return;
+            }
+
+            let totalSaved = 0;
+            for (const kelas of selectedKelas) {
+                const existingQuery = await remedialQuestionsRef
+                    .where('kelas', '==', kelas)
+                    .where('mataPelajaran', '==', mapel)
+                    .where('jalur', '==', jalur)
+                    .get();
+
+                let lastNomor = 0;
+                existingQuery.forEach(doc => {
+                    const d = doc.data();
+                    if (d.nomor && d.nomor > lastNomor) lastNomor = d.nomor;
+                });
+
+                const batch = db.batch();
+                for (const soal of parsedSoals) {
+                    lastNomor++;
+                    const newRef = remedialQuestionsRef.doc();
+                    batch.set(newRef, {
+                        ...soal, kelas, mataPelajaran: mapel, jalur, nomor: lastNomor,
+                        createdAt: firebase.firestore.FieldValue.serverTimestamp()
+                    });
+                    totalSaved++;
+                }
+                await batch.commit();
+            }
+
+            showToast(`✅ ${totalSaved} soal ${jalur} tersimpan`, 'success');
+            inputElement.value = '';
+            document.querySelectorAll('.upload-remedial-kelas-checkbox').forEach(cb => cb.checked = false);
+            closeUploadRemedialModal();
+            loadSoal(true);
+        } catch (error) {
+            console.error('Error upload remedial:', error);
+            showToast('❌ ' + error.message, 'error');
+            inputElement.value = '';
+        }
+    };
+    reader.onerror = () => { showToast('Gagal membaca file', 'error'); inputElement.value = ''; };
+    reader.readAsArrayBuffer(file);
+}
+
+// ==================== PARSER EXCEL ====================
+function parseExcelSoal(arrayBuffer) {
+    const data = new Uint8Array(arrayBuffer);
+    const workbook = XLSX.read(data, { type: 'array' });
+    const parsedSoals = [];
+
+    for (const sheetName of workbook.SheetNames) {
+        const sheet = workbook.Sheets[sheetName];
+        const jsonData = XLSX.utils.sheet_to_json(sheet);
+
+        for (const row of jsonData) {
+            if (!row.Tipe || !row.Soal) continue;
+            const tipe = String(row.Tipe).toLowerCase().trim();
+            let soalData = null;
+
+            if (tipe === 'pg') {
+                soalData = {
+                    tipe, soal: row.Soal, gambar: row.Gambar || '',
+                    pilihan: [row.Pilihan_A || '', row.Pilihan_B || '', row.Pilihan_C || '', row.Pilihan_D || ''],
+                    kunci: (row.Kunci || '').toUpperCase().trim(),
+                    gambarPilihan: {}
+                };
+                ['A','B','C','D'].forEach(ab => {
+                    if (row[`Gambar_${ab}`]) soalData.gambarPilihan[ab] = row[`Gambar_${ab}`];
+                });
+            } else if (tipe === 'pgk') {
+                soalData = {
+                    tipe, soal: row.Soal, gambar: row.Gambar || '',
+                    pilihan: [row.Pilihan_A || '', row.Pilihan_B || '', row.Pilihan_C || '', row.Pilihan_D || '', row.Pilihan_E || ''],
+                    kunci: String(row.Kunci || '').split(',').map(k => k.toUpperCase().trim()).filter(k => k !== ''),
+                    gambarPilihan: {}
+                };
+                ['A','B','C','D','E'].forEach(ab => {
+                    if (row[`Gambar_${ab}`]) soalData.gambarPilihan[ab] = row[`Gambar_${ab}`];
+                });
+            } else if (tipe === 'bs') {
+                const pernyataanBS = [];
+                let i = 1;
+                while (row[`Pernyataan_${i}`] && i <= 10) {
+                    pernyataanBS.push({
+                        text: row[`Pernyataan_${i}`],
+                        kunci: (row[`Kunci_${i}`] || '').toUpperCase().trim()
+                    });
+                    i++;
+                }
+                if (pernyataanBS.length === 0) continue;
+                soalData = { tipe, soal: row.Soal, gambar: row.Gambar || '', pilihan: [], kunci: '', pernyataanBS };
+            }
+
+            if (soalData) parsedSoals.push(soalData);
+        }
+    }
+
+    return parsedSoals;
+}
+
+// ==================== CHECKBOX REMEDIAL ====================
+async function renderRemedialKelasCheckbox() {
+    const container = document.getElementById('uploadRemedialKelasCheckboxList');
+    if (!container) return;
+
+    let listKelas = [];
+    if (typeof window.kelasCache !== 'undefined' && Array.isArray(window.kelasCache) && window.kelasCache.length > 0) {
+        listKelas = window.kelasCache;
+    } else {
+        try {
+            const snap = await kelasRef.where('status', '==', 'aktif')
+                .orderBy('tingkatan', 'asc').orderBy('namaKelas', 'asc').get();
+            snap.forEach(doc => listKelas.push(doc.data()));
+            window.kelasCache = listKelas;
+        } catch (err) { console.error(err); }
+    }
+
+    if (listKelas.length === 0) { container.innerHTML = '<em>Tidak ada kelas aktif</em>'; return; }
+
+    container.innerHTML = listKelas.map(k => `
+        <label style="display:flex;align-items:center;gap:8px;padding:6px 4px;cursor:pointer;border-bottom:1px solid #f1f5f9;">
+            <input type="checkbox" class="upload-remedial-kelas-checkbox"
+                   value="${escapeHtml(k.namaKelas)}"
+                   style="width:18px;height:18px;cursor:pointer;">
+            <span>${escapeHtml(k.namaKelas)} — Kelas ${k.tingkatan} SD</span>
+        </label>
+    `).join('');
 }
 
 // ==================== MODAL ====================
 function showUploadSoalModal() {
     const modal = document.getElementById('uploadSoalModal');
     if (modal) modal.style.display = 'block';
-    // Render checkbox tiap kali modal dibuka
     renderUploadKelasCheckbox();
 }
 
@@ -464,14 +469,36 @@ function closeUploadSoalModal() {
     if (modal) modal.style.display = 'none';
 }
 
+function showUploadRemedialModal() {
+    const modal = document.getElementById('uploadRemedialModal');
+    if (modal) modal.style.display = 'block';
+    renderRemedialKelasCheckbox();
+}
+
+function closeUploadRemedialModal() {
+    const modal = document.getElementById('uploadRemedialModal');
+    if (modal) modal.style.display = 'none';
+}
+
 // ==================== EVENT LISTENER ====================
 document.addEventListener('DOMContentLoaded', function () {
+    const filterJenis = document.getElementById('filterJenisSoal');
     const filterKelas = document.getElementById('filterKelasSoal');
     const filterMapel = document.getElementById('filterMapelSoal');
 
+    if (filterJenis) filterJenis.addEventListener('change', () => loadSoal(true));
     if (filterKelas) filterKelas.addEventListener('change', () => loadSoal(true));
     if (filterMapel) filterMapel.addEventListener('change', () => loadSoal(true));
 });
 
-// expose
+// ==================== EXPOSE ====================
 window.renderUploadKelasCheckbox = renderUploadKelasCheckbox;
+window.renderRemedialKelasCheckbox = renderRemedialKelasCheckbox;
+window.showUploadSoalModal = showUploadSoalModal;
+window.closeUploadSoalModal = closeUploadSoalModal;
+window.showUploadRemedialModal = showUploadRemedialModal;
+window.closeUploadRemedialModal = closeUploadRemedialModal;
+window.downloadTemplateSoal = downloadTemplateSoal;
+window.downloadTemplateRemedial = downloadTemplateRemedial;
+window.handleSoalUpload = handleSoalUpload;
+window.handleRemedialSoalUpload = handleRemedialSoalUpload;

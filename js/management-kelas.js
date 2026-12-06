@@ -1,8 +1,7 @@
 // management-kelas.js
 // Manajemen kelas dinamis untuk SD
 
-// Referensi collection kelas
-const kelasRef = db.collection('kelas');
+
 
 // Cache untuk dropdown kelas
 let kelasCache = null;
