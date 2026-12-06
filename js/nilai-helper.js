@@ -1,5 +1,5 @@
 // ============================================================
-// nilai-helper.js — Aturan Remedial & Pengayaan
+// nilai-helper.js — Aturan Remedial & Pengayaan (Direct Update)
 // ============================================================
 
 const BATAS_TUNTAS = 70;
@@ -8,19 +8,17 @@ function hitungNilaiFinal(nilaiUjian, nilaiRemedial = null, nilaiPengayaan = nul
     let nilaiAkhir = nilaiUjian;
     let keterangan = 'Nilai ujian reguler';
 
+    // ===== REMEDIAL =====
     if (nilaiRemedial !== null && nilaiRemedial !== undefined) {
-        if (nilaiRemedial > BATAS_TUNTAS) {
-            nilaiAkhir = BATAS_TUNTAS;
-            keterangan = `Remedial ${nilaiRemedial} → cap ${BATAS_TUNTAS}`;
-        } else if (nilaiRemedial > nilaiUjian) {
-            nilaiAkhir = nilaiRemedial;
-            keterangan = `Remedial ${nilaiRemedial} > reguler ${nilaiUjian}`;
-        } else {
-            nilaiAkhir = nilaiUjian;
-            keterangan = `Remedial ${nilaiRemedial} ≤ reguler, pakai reguler`;
-        }
+        // Apapun nilai remedialnya, langsung jadikan nilai akhir
+        nilaiAkhir = nilaiRemedial;
+        keterangan = `Nilai Remedial (${nilaiRemedial}) menggantikan nilai reguler (${nilaiUjian})`;
+        
+        // Catatan: Jika nilaiRemedial > 70, Anda bisa menambahkan aturan cap (maksimal 70)
+        // if (nilaiAkhir > BATAS_TUNTAS) nilaiAkhir = BATAS_TUNTAS;
     }
 
+    // ===== PENGAYAAN =====
     if (nilaiPengayaan !== null && nilaiPengayaan !== undefined) {
         if (nilaiPengayaan < nilaiUjian) {
             if (nilaiRemedial == null) {

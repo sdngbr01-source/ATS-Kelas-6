@@ -1,9 +1,5 @@
 // ============================================================
-// dashboard-siswa.js - REBUILD 2025
-// - Ujian REGULER: 3 tipe soal (PG, PGK, BS)
-// - Ujian REMEDIAL/PENGAYAAN: terpisah, nilai final digabung
-// - Semua data di `answers` = UJIAN REGULER
-// - Hasil remedial disimpan di `remedial_pengayaan` + update `answers`
+// dashboard-siswa.js - REBUILD 2025 (FIX SUBMIT ERROR)
 // ============================================================
 
 const currentUser = JSON.parse(sessionStorage.getItem('currentUser'));
@@ -13,7 +9,6 @@ let currentAnswers = {};
 let currentQuestionIndex = 0;
 let timerInterval = null;
 
-// Cek login
 if (!currentUser || currentUser.role !== 'siswa') {
     window.location.href = 'index.html';
 }
@@ -201,7 +196,8 @@ async function startExam(examId, subjectName) {
             return;
         }
 
-        currentExam = { id: examId, ...examDoc.data(), isRemedial: false };
+        // TAMBAHAN: jalur diset null untuk reguler agar tidak error
+        currentExam = { id: examId, ...examDoc.data(), isRemedial: false, jalur: null };
 
         const validation = validateNilaiPerSoal(currentExam, currentExam.jumlahSoal || {});
         if (!validation.valid) {
@@ -294,7 +290,7 @@ async function startRemedialExam(remedialExamId, subjectName, jalur) {
             id: remedialExamId,
             ...examDoc.data(),
             isRemedial: true,
-            jalur  // ← PENTING: simpan jalur
+            jalur
         };
 
         const validation = validateNilaiPerSoal(currentExam, currentExam.jumlahSoal || {});
@@ -602,7 +598,7 @@ function updateQuestionGrid() {
     grid.innerHTML = html;
 }
 
-// ==================== SUBMIT EXAM ====================
+// ==================== SUBMIT EXAM (DIPERBAIKI) ====================
 async function submitExam() {
     if (!confirm('Apakah Anda yakin ingin mengumpulkan jawaban?')) return;
     if (timerInterval) clearInterval(timerInterval);
