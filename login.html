@@ -357,7 +357,7 @@
         // Konversi ke WIB (UTC+7)
         const wib = new Date(now.getTime() + (7 * 60 + now.getTimezoneOffset()) * 60000);
         const totalMinutes = wib.getHours() * 60 + wib.getMinutes();
-        return totalMinutes >= (0 * 60 + 01) && totalMinutes < (12 * 60);
+        return totalMinutes >= (0 * 60 + 01) && totalMinutes < (24 * 60);
     }
     
     // ==================== LOADING STATE ====================
