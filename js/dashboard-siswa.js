@@ -1,5 +1,5 @@
 // ============================================================
-// dashboard-siswa.js - REBUILD 2025 (FIX SUBMIT ERROR)
+// dashboard-siswa.js - REBUILD 2025 (HIDE UJIAN SUDAH DITEMPUH)
 // ============================================================
 
 const currentUser = JSON.parse(sessionStorage.getItem('currentUser'));
@@ -54,11 +54,15 @@ async function loadSubjects() {
             .where('aktif', '==', true)
             .get();
 
-        // 2. Nilai REGULER siswa per mapel (dari answers)
+        // 2. Ambil examId yang SUDAH dikerjakan siswa (reguler)
         const answersSnap = await answersRef.where('siswaId', '==', currentUser.id).get();
+        const doneExamIds = new Set();
         const nilaiPerMapel = {};
+
         answersSnap.forEach(doc => {
             const a = doc.data();
+            if (a.examId) doneExamIds.add(a.examId);
+
             const key = a.mataPelajaran;
             const w = a.waktu?.toMillis?.() || 0;
             if (!nilaiPerMapel[key] || w > nilaiPerMapel[key].waktu) {
@@ -105,12 +109,17 @@ async function loadSubjects() {
         }
 
         subjectList.innerHTML = '';
+        let totalCard = 0;
 
-        // ===== RENDER UJIAN REGULER =====
+        // ===== RENDER UJIAN REGULER (HANYA YANG BELUM DIKERJAKAN) =====
         examsSnapshot.forEach(doc => {
+            if (doneExamIds.has(doc.id)) return; // SKIP yang sudah dikerjakan
+
             const exam = doc.data();
             const jml = exam.jumlahSoal || {};
             const totalSoal = (jml.pg || 0) + (jml.pgk || 0) + (jml.bs || 0);
+            totalCard++;
+
             subjectList.innerHTML += `
                 <div class="card" onclick="startExam('${doc.id}', '${exam.mataPelajaran || 'Ujian'}')">
                     <div class="card-icon">📚</div>
@@ -121,8 +130,10 @@ async function loadSubjects() {
             `;
         });
 
-        // ===== RENDER UJIAN REMEDIAL/PENGAYAAN =====
-        if (remExamsAvailable.length > 0) {
+        // ===== RENDER UJIAN REMEDIAL/PENGAYAAN (HANYA YANG BELUM) =====
+        const remBelumDikerjakan = remExamsAvailable.filter(e => !sudahIkut.has(e.id));
+
+        if (remBelumDikerjakan.length > 0) {
             const header = document.createElement('div');
             header.style.cssText = 'grid-column:1/-1;margin-top:20px;';
             header.innerHTML = `
@@ -132,15 +143,16 @@ async function loadSubjects() {
             `;
             subjectList.appendChild(header);
 
-            remExamsAvailable.forEach(e => {
+            remBelumDikerjakan.forEach(e => {
                 const isRemedial = e.jalur === 'remedial';
-                const sudah = sudahIkut.has(e.id);
                 const jml = e.jumlahSoal || {};
                 const totalSoal = (jml.pg || 0) + (jml.pgk || 0) + (jml.bs || 0);
+                totalCard++;
 
                 const card = document.createElement('div');
                 card.className = 'card';
                 card.style.border = `2px solid ${isRemedial ? '#dc2626' : '#059669'}`;
+                card.style.cursor = 'pointer';
                 card.innerHTML = `
                     <div class="card-icon" style="background:${isRemedial ? '#fee2e2' : '#d1fae5'};">
                         ${isRemedial ? '🔴' : '🟢'}
@@ -151,25 +163,24 @@ async function loadSubjects() {
                     </p>
                     <p>${totalSoal} Soal | ${e.durasi || 30} menit</p>
                     <p style="font-size:12px;color:#666;">Nilai reguler: ${e.nilaiReguler}</p>
-                    ${sudah
-                        ? `<p style="color:#059669;font-weight:700;margin-top:10px;">✅ Sudah dikerjakan</p>`
-                        : `<p style="color:#f59e0b;font-weight:700;margin-top:10px;">⏳ Belum dikerjakan</p>`}
+                    <p style="color:#f59e0b;font-weight:700;margin-top:10px;">⏳ Belum dikerjakan</p>
                 `;
-
-                if (!sudah) {
-                    card.style.cursor = 'pointer';
-                    card.onclick = () => startRemedialExam(e.id, e.mataPelajaran, e.jalur);
-                } else {
-                    card.style.opacity = '0.7';
-                }
-
+                card.onclick = () => startRemedialExam(e.id, e.mataPelajaran, e.jalur);
                 subjectList.appendChild(card);
             });
         }
 
-        if (subjectList.children.length === 0) {
-            subjectList.innerHTML = '<p>Tidak ada ujian tersedia</p>';
+        // ===== EMPTY STATE =====
+        if (totalCard === 0) {
+            subjectList.innerHTML = `
+                <div style="grid-column:1/-1;text-align:center;padding:60px 20px;background:white;border-radius:24px;box-shadow:0 10px 25px -5px rgba(0,0,0,0.05);">
+                    <div style="font-size:64px;margin-bottom:15px;">🎉</div>
+                    <h3 style="color:#1e293b;margin-bottom:8px;">Semua Ujian Sudah Dikerjakan!</h3>
+                    <p style="color:#64748b;">Tidak ada ujian yang tersedia saat ini.</p>
+                </div>
+            `;
         }
+
     } catch (error) {
         console.error('Error loading subjects:', error);
         subjectList.innerHTML = '<p style="color: red;">Error loading data</p>';
@@ -187,6 +198,7 @@ async function startExam(examId, subjectName) {
 
         if (!existingAnswer.empty) {
             alert('Anda sudah mengerjakan ujian ini!');
+            loadSubjects();
             return;
         }
 
@@ -196,7 +208,6 @@ async function startExam(examId, subjectName) {
             return;
         }
 
-        // TAMBAHAN: jalur diset null untuk reguler agar tidak error
         currentExam = { id: examId, ...examDoc.data(), isRemedial: false, jalur: null };
 
         const validation = validateNilaiPerSoal(currentExam, currentExam.jumlahSoal || {});
@@ -277,6 +288,7 @@ async function startRemedialExam(remedialExamId, subjectName, jalur) {
 
         if (!existing.empty) {
             alert('Anda sudah mengerjakan remedial/pengayaan ini!');
+            loadSubjects();
             return;
         }
 
@@ -598,7 +610,7 @@ function updateQuestionGrid() {
     grid.innerHTML = html;
 }
 
-// ==================== SUBMIT EXAM (DIPERBAIKI) ====================
+// ==================== SUBMIT EXAM ====================
 async function submitExam() {
     if (!confirm('Apakah Anda yakin ingin mengumpulkan jawaban?')) return;
     if (timerInterval) clearInterval(timerInterval);
@@ -705,25 +717,24 @@ async function submitExam() {
         // ===== SIMPAN =====
         if (currentExam?.isRemedial) {
             // ===== UJIAN REMEDIAL/PENGAYAAN =====
-           // ===== UJIAN REMEDIAL/PENGAYAAN =====
-await remedialAnswersRef.add({
-    remedialExamId: currentExam.id,
-    siswaId: currentUser.id,
-    siswaNama: currentUser.nama,
-    nis: currentUser.nis || '',
-    kelas: currentUser.kelas,
-    mataPelajaran: currentExam.mataPelajaran,
-    jalur: currentExam.jalur,
-    jawabanPG, jawabanPGK, jawabanBS,
-    nilaiPG, nilaiPGK, nilaiBS,
-    totalPG, totalPGK, totalBS,
-    detailKoreksi,
-    jumlahSoal: { pg: jmlPG, pgk: jmlPGK, bs: jmlBS },
-    nilaiAkhir,           // Nilai mentah ujian remedial/pengayaan
-    nilaiMentah: nilaiAkhir, // <-- TAMBAHKAN INI (untuk kompatibilitas baru)
-    nilaiPerSoal: { pg: getPoin('pg'), pgk: getPoin('pgk'), bs: getPoin('bs') },
-    waktu: firebase.firestore.FieldValue.serverTimestamp()
-});
+            await remedialAnswersRef.add({
+                remedialExamId: currentExam.id,
+                siswaId: currentUser.id,
+                siswaNama: currentUser.nama,
+                nis: currentUser.nis || '',
+                kelas: currentUser.kelas,
+                mataPelajaran: currentExam.mataPelajaran,
+                jalur: currentExam.jalur,
+                jawabanPG, jawabanPGK, jawabanBS,
+                nilaiPG, nilaiPGK, nilaiBS,
+                totalPG, totalPGK, totalBS,
+                detailKoreksi,
+                jumlahSoal: { pg: jmlPG, pgk: jmlPGK, bs: jmlBS },
+                nilaiAkhir,
+                nilaiMentah: nilaiAkhir,
+                nilaiPerSoal: { pg: getPoin('pg'), pgk: getPoin('pgk'), bs: getPoin('bs') },
+                waktu: firebase.firestore.FieldValue.serverTimestamp()
+            });
 
             // Update answers reguler + simpan ke remedial_pengayaan
             const ansSnap = await answersRef
@@ -747,7 +758,6 @@ await remedialAnswersRef.add({
                 nilaiFinal = hasil.nilaiAkhir;
                 keterangan = hasil.keterangan;
 
-                // Simpan ke remedial_pengayaan
                 const existingRem = await remedialRef.where('answerId', '==', ansDoc.id).limit(1).get();
                 const payload = {
                     answerId: ansDoc.id,
@@ -759,7 +769,7 @@ await remedialAnswersRef.add({
                     tipe: currentExam.jalur,
                     nilaiAsli: nilaiReguler,
                     nilaiBaru: nilaiAkhir,
-nilaiMentah: nilaiAkhir,
+                    nilaiMentah: nilaiAkhir,
                     nilaiAkhir: hasil.nilaiAkhir,
                     statusAkhir: hasil.status,
                     sumber: 'ujian_app',
@@ -772,7 +782,6 @@ nilaiMentah: nilaiAkhir,
                     await remedialRef.add(payload);
                 }
 
-                // Update answers reguler
                 await answersRef.doc(ansDoc.id).update({
                     nilaiAkhirAsli: nilaiReguler,
                     nilaiAkhirFinal: hasil.nilaiAkhir,
@@ -891,11 +900,9 @@ function showResultsRemedial(nilaiPG, nilaiPGK, nilaiBS, totalPG, totalPGK, tota
     if (el('resultPGK')) el('resultPGK').textContent = nilaiPGK + ' / ' + totalPGK;
     if (el('resultBS')) el('resultBS').textContent = nilaiBS + ' / ' + totalBS;
 
-    // Untuk remedial: tampilkan NILAI FINAL (bukan nilaiBaru)
     if (el('resultTotal')) el('resultTotal').textContent = nilaiFinal;
     if (el('resultNilaiAkhir')) el('resultNilaiAkhir').textContent = nilaiFinal;
 
-    // Banner info remedial
     const resultPageEl = document.getElementById('resultPage');
     if (resultPageEl) {
         const existing = resultPageEl.querySelector('.status-banner-remedial');
@@ -944,7 +951,7 @@ function backToMenu() {
     currentQuestionIndex = 0;
     if (timerInterval) clearInterval(timerInterval);
 
-    loadSubjects();
+    loadSubjects(); // reload → ujian yang sudah dikerjakan otomatis hilang
 }
 
 // ==================== LOGOUT ====================
