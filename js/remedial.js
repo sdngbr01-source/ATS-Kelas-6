@@ -1,6 +1,6 @@
 // ============================================================
 // remedial.js — Manajemen Remedial & Pengayaan (ADMIN)
-// Versi: deteksi OTOMATIS vs INPUT MANUAL
+// REBUILD 2025 (FINAL FIX)
 // ============================================================
 
 let remCache = [];
@@ -17,13 +17,12 @@ async function loadRemedial() {
     tbody.innerHTML = '<tr><td colspan="10" style="text-align:center;">Loading...</td></tr>';
 
     try {
-        // 1. Baca nilai REGULER dari answers
+        // ===== 1. Baca nilai REGULER dari answers =====
         let q = answersRef;
         if (kelas) q = q.where('kelas', '==', kelas);
         if (mapel) q = q.where('mataPelajaran', '==', mapel);
         const snap = await q.orderBy('waktu', 'desc').get();
 
-        // 2. Gabungkan per siswa+mapel (ambil terbaru)
         const answerMap = new Map();
         snap.forEach(doc => {
             const d = doc.data();
@@ -35,36 +34,44 @@ async function loadRemedial() {
             }
         });
 
-        // 3. Baca remedial_pengayaan (hasil input manual OR auto dari app)
-        const remMap = {};
+        // ===== 2. Baca remedial_pengayaan (input manual admin) =====
+        const remManualMap = {};
         if (typeof remedialRef !== 'undefined') {
             const remSnap = await remedialRef.get();
             remSnap.forEach(d => {
                 const r = d.data();
-                if (r.answerId) remMap[r.answerId] = { id: d.id, ...r };
+                if (r.answerId) remManualMap[r.answerId] = { id: d.id, ...r };
             });
         }
 
-        // 4. Baca answers_remedial (hasil ujian siswa via app)
+        // ===== 3. Baca answers_remedial (hasil ujian siswa via app) =====
         const remAnsMap = {};
         if (typeof remedialAnswersRef !== 'undefined') {
             const remAnsSnap = await remedialAnswersRef.get();
             remAnsSnap.forEach(d => {
                 const ra = d.data();
+                if (!ra.siswaId || !ra.mataPelajaran) return;
+
                 const key = `${ra.siswaId}_${ra.mataPelajaran}`;
-                // Ambil yang terbaru per siswa+mapel
-                const wBaru = ra.waktu?.toMillis?.() || 0;
-                const wLama = remAnsMap[key]?.waktu?.toMillis?.() || 0;
-                if (!remAnsMap[key] || wBaru > wLama) {
-                    remAnsMap[key] = { id: d.id, ...ra };
+                const nilaiMentah = getNilaiMentah(ra);
+                if (nilaiMentah === null) return;
+
+                const waktu = ra.waktu?.toMillis?.() || 0;
+                const existing = remAnsMap[key];
+
+                // PRIORITAS: nilai tertinggi. Jika sama, ambil yang terbaru.
+                if (!existing ||
+                    nilaiMentah > existing.nilaiMentah ||
+                    (nilaiMentah === existing.nilaiMentah && waktu > existing.waktu)) {
+                    remAnsMap[key] = { id: d.id, ...ra, nilaiMentah, waktu };
                 }
             });
         }
 
-        // 5. Gabungkan semua data
+        // ===== 4. Gabungkan semua data =====
         remCache = Array.from(answerMap.values()).map(a => {
             const nilaiReguler = a.nilaiAkhir ?? 0;
-            const rem = remMap[a.id] || null;
+            const remManual = remManualMap[a.id] || null;
             const jalurSiswa = tentukanJalur(nilaiReguler);
             const keySiswa = `${a.siswaId}_${a.mataPelajaran}`;
             const ujianApp = remAnsMap[keySiswa] || null;
@@ -74,21 +81,35 @@ async function loadRemedial() {
             let nilaiRemPeng = null;
 
             if (ujianApp) {
-                // ===== OTOMATIS dari ujian app =====
+                // OTOMATIS dari ujian app
                 sumber = 'otomatis';
-                nilaiRemPeng = ujianApp.nilaiAkhir;
-                hasil = jalurSiswa === 'remedial'
-                    ? hitungNilaiFinal(nilaiReguler, ujianApp.nilaiAkhir, null)
-                    : hitungNilaiFinal(nilaiReguler, null, ujianApp.nilaiAkhir);
-            } else if (rem) {
-                // ===== INPUT MANUAL admin =====
+                nilaiRemPeng = ujianApp.nilaiMentah;
+
+                // Validasi jalur
+                if (
+                    (jalurSiswa === 'remedial' && ujianApp.jalur === 'remedial') ||
+                    (jalurSiswa === 'pengayaan' && ujianApp.jalur === 'pengayaan')
+                ) {
+                    hasil = ujianApp.jalur === 'remedial'
+                        ? hitungNilaiFinal(nilaiReguler, nilaiRemPeng, null)
+                        : hitungNilaiFinal(nilaiReguler, null, nilaiRemPeng);
+                } else {
+                    // Jalur tidak sesuai → abaikan
+                    hasil = {
+                        nilaiAkhir: nilaiReguler,
+                        status: nilaiReguler >= BATAS_TUNTAS ? 'tuntas' : 'remedial',
+                        keterangan: `Data ${ujianApp.jalur} diabaikan (jalur siswa: ${jalurSiswa}).`
+                    };
+                }
+            } else if (remManual) {
+                // INPUT MANUAL admin
                 sumber = 'manual';
-                nilaiRemPeng = rem.nilaiBaru;
-                hasil = rem.tipe === 'remedial'
-                    ? hitungNilaiFinal(nilaiReguler, rem.nilaiBaru, null)
-                    : hitungNilaiFinal(nilaiReguler, null, rem.nilaiBaru);
+                nilaiRemPeng = remManual.nilaiBaru;
+                hasil = remManual.tipe === 'remedial'
+                    ? hitungNilaiFinal(nilaiReguler, nilaiRemPeng, null)
+                    : hitungNilaiFinal(nilaiReguler, null, nilaiRemPeng);
             } else {
-                // ===== Belum ada =====
+                // Belum ada
                 hasil = {
                     nilaiAkhir: nilaiReguler,
                     status: nilaiReguler >= BATAS_TUNTAS ? 'tuntas' : 'remedial',
@@ -106,9 +127,9 @@ async function loadRemedial() {
                 nilaiReguler,
                 jalur: jalurSiswa,
                 nilaiRemPeng,
-                sumber,  // 'otomatis' | 'manual' | 'belum'
+                sumber,
                 nilaiFinal: hasil.nilaiAkhir,
-                status: (ujianApp || rem) ? 'selesai' : 'menunggu',
+                status: (ujianApp || remManual) ? 'selesai' : 'menunggu',
                 keterangan: hasil.keterangan,
                 ujianAppId: ujianApp?.id || null,
                 jawaban: ujianApp ? {
@@ -153,7 +174,6 @@ function renderRemTable(list, tbody) {
             badge = '<span class="exam-status status-blocked">⚠️ Masih Remedial</span>';
         }
 
-        // Kolom sumber nilai
         let sumberBadge;
         if (r.sumber === 'otomatis') {
             sumberBadge = '<span style="background:#dcfce7;color:#166534;padding:2px 8px;border-radius:12px;font-size:10px;">🤖 Otomatis</span>';
@@ -167,23 +187,19 @@ function renderRemTable(list, tbody) {
             ? `<b>${r.nilaiRemPeng}</b><br><small>${sumberBadge}</small>`
             : '<span style="color:#94a3b8;">-</span>';
 
-        // Tombol aksi — beda tergantung sumber
         let aksiBtn;
         if (r.sumber === 'otomatis') {
-            // Siswa sudah ujian via app → read-only
             aksiBtn = `<button class="btn btn-info" style="padding:6px 12px;font-size:12px;white-space:nowrap;"
                         onclick="lihatDetailOtomatis('${r.answerId}')"
                         title="Nilai otomatis dari ujian siswa via aplikasi. Tidak bisa diedit.">
                     👁 Lihat
                 </button>`;
         } else if (r.sumber === 'manual') {
-            // Admin sudah input manual → bisa edit
             aksiBtn = `<button class="btn btn-warning" style="padding:6px 12px;font-size:12px;white-space:nowrap;"
                         onclick="openRemedialModal('${r.answerId}')">
                     ✏️ Edit Manual
                 </button>`;
         } else {
-            // Belum ada → input manual
             aksiBtn = `<button class="btn btn-primary" style="padding:6px 12px;font-size:12px;white-space:nowrap;"
                         onclick="openRemedialModal('${r.answerId}')">
                     ➕ Input Manual
@@ -280,7 +296,6 @@ function openRemedialModal(answerId) {
     const r = remCache.find(x => x.answerId === answerId);
     if (!r) { showToast('Data tidak ditemukan', 'error'); return; }
 
-    // Kalau sudah otomatis, blokir
     if (r.sumber === 'otomatis') {
         showToast('Nilai ini sudah otomatis dari ujian siswa. Tidak bisa diinput manual.', 'error');
         return;
@@ -342,7 +357,6 @@ async function simpanRemedial() {
 
     const cacheItem = remCache.find(x => x.answerId === answerId);
 
-    // Cek — kalau siswa sudah ujian otomatis, tidak boleh override manual
     if (cacheItem?.sumber === 'otomatis') {
         showToast('Nilai otomatis dari ujian siswa tidak bisa diubah manual.', 'error');
         return;
@@ -363,6 +377,7 @@ async function simpanRemedial() {
             tipe,
             nilaiAsli: nilaiReguler,
             nilaiBaru,
+            nilaiMentah: nilaiBaru, // Simpan nilai mentah
             nilaiAkhir: hasil.nilaiAkhir,
             statusAkhir: hasil.status,
             sumber: 'manual',

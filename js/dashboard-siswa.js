@@ -705,23 +705,25 @@ async function submitExam() {
         // ===== SIMPAN =====
         if (currentExam?.isRemedial) {
             // ===== UJIAN REMEDIAL/PENGAYAAN =====
-            await remedialAnswersRef.add({
-                remedialExamId: currentExam.id,
-                siswaId: currentUser.id,
-                siswaNama: currentUser.nama,
-                nis: currentUser.nis || '',
-                kelas: currentUser.kelas,
-                mataPelajaran: currentExam.mataPelajaran,
-                jalur: currentExam.jalur,
-                jawabanPG, jawabanPGK, jawabanBS,
-                nilaiPG, nilaiPGK, nilaiBS,
-                totalPG, totalPGK, totalBS,
-                detailKoreksi,
-                jumlahSoal: { pg: jmlPG, pgk: jmlPGK, bs: jmlBS },
-                nilaiAkhir,
-                nilaiPerSoal: { pg: getPoin('pg'), pgk: getPoin('pgk'), bs: getPoin('bs') },
-                waktu: firebase.firestore.FieldValue.serverTimestamp()
-            });
+           // ===== UJIAN REMEDIAL/PENGAYAAN =====
+await remedialAnswersRef.add({
+    remedialExamId: currentExam.id,
+    siswaId: currentUser.id,
+    siswaNama: currentUser.nama,
+    nis: currentUser.nis || '',
+    kelas: currentUser.kelas,
+    mataPelajaran: currentExam.mataPelajaran,
+    jalur: currentExam.jalur,
+    jawabanPG, jawabanPGK, jawabanBS,
+    nilaiPG, nilaiPGK, nilaiBS,
+    totalPG, totalPGK, totalBS,
+    detailKoreksi,
+    jumlahSoal: { pg: jmlPG, pgk: jmlPGK, bs: jmlBS },
+    nilaiAkhir,           // Nilai mentah ujian remedial/pengayaan
+    nilaiMentah: nilaiAkhir, // <-- TAMBAHKAN INI (untuk kompatibilitas baru)
+    nilaiPerSoal: { pg: getPoin('pg'), pgk: getPoin('pgk'), bs: getPoin('bs') },
+    waktu: firebase.firestore.FieldValue.serverTimestamp()
+});
 
             // Update answers reguler + simpan ke remedial_pengayaan
             const ansSnap = await answersRef
@@ -757,6 +759,7 @@ async function submitExam() {
                     tipe: currentExam.jalur,
                     nilaiAsli: nilaiReguler,
                     nilaiBaru: nilaiAkhir,
+nilaiMentah: nilaiAkhir,
                     nilaiAkhir: hasil.nilaiAkhir,
                     statusAkhir: hasil.status,
                     sumber: 'ujian_app',

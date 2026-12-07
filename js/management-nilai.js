@@ -1,5 +1,5 @@
 // ============================================================
-// management-nilai.js (FIX: Baca dari answers_remedial)
+// management-nilai.js - REBUILD FINAL (TAMPILAN KETERANGAN LENGKAP)
 // ============================================================
 
 async function loadNilai() {
@@ -12,43 +12,24 @@ async function loadNilai() {
     tbody.innerHTML = '<tr><td colspan="9" style="text-align: center;">Loading...</td></tr>';
 
     try {
-        // 1. Ambil Nilai Reguler (dari answers)
+        // ===== 1. Ambil Nilai Reguler (answers) =====
         let query = answersRef;
         if (kelas) query = query.where('kelas', '==', kelas);
         if (mapel) query = query.where('mataPelajaran', '==', mapel);
-
         const snapshot = await query.get();
-        
-        // 2. Ambil SEMUA Nilai Remedial (dari answers_remedial)
-        const remSnapshot = await remedialAnswersRef.get();
-        
-        // Buat "Kamus" Nilai Remedial: { siswaId_mapel : nilaiAkhir }
-        const remMap = {};
-        remSnapshot.forEach(doc => {
-            const r = doc.data();
-            if (r.siswaId && r.mataPelajaran && r.nilaiAkhir !== undefined) {
-                const key = `${r.siswaId}_${r.mataPelajaran}`;
-                // Jika ada data remedial ganda, ambil yang paling baru (nilai tertinggi)
-                if (!remMap[key] || r.nilaiAkhir > remMap[key]) {
-                    remMap[key] = r.nilaiAkhir;
-                }
-            }
-        });
 
-        // 3. Gabungkan data dan ambil nilai terbaru
+        // Gabungkan per siswa+mapel (ambil yang paling baru berdasarkan waktu)
         const nilaiMap = new Map();
-        
         snapshot.forEach(doc => {
             const data = doc.data();
-            const keySiswa = `${data.siswaId}_${data.mataPelajaran}`;
+            const key = `${data.siswaId}_${data.mataPelajaran}`;
             const waktu = data.waktu?.toMillis?.() || 0;
-            
-            if (!nilaiMap.has(keySiswa) || waktu > nilaiMap.get(keySiswa).waktu) {
-                nilaiMap.set(keySiswa, {
+
+            if (!nilaiMap.has(key) || waktu > nilaiMap.get(key).waktu) {
+                nilaiMap.set(key, {
                     id: doc.id,
                     siswaId: data.siswaId,
                     siswaNama: data.siswaNama,
-                    nis: data.nis,
                     kelas: data.kelas,
                     mapel: data.mataPelajaran,
                     nilaiReguler: data.nilaiAkhir || 0,
@@ -63,54 +44,111 @@ async function loadNilai() {
             }
         });
 
-        // 4. Filter Data
+        // ===== 2. Ambil SEMUA nilai remedial/pengayaan =====
+        const remSnapshot = await remedialAnswersRef.get();
+        const remMap = {};
+
+        remSnapshot.forEach(doc => {
+            const r = doc.data();
+            if (!r.siswaId || !r.mataPelajaran) return;
+
+            const key = `${r.siswaId}_${r.mataPelajaran}`;
+            const nilaiMentah = getNilaiMentah(r);
+            if (nilaiMentah === null) return;
+
+            const waktu = r.waktu?.toMillis?.() || 0;
+
+            // PRIORITAS: nilai tertinggi. Jika sama, ambil yang terbaru.
+            const existing = remMap[key];
+            if (!existing ||
+                nilaiMentah > existing.nilai ||
+                (nilaiMentah === existing.nilai && waktu > existing.waktu)) {
+                remMap[key] = {
+                    nilai: nilaiMentah,
+                    jalur: r.jalur,
+                    waktu: waktu
+                };
+            }
+        });
+
+        // ===== 3. Filter data =====
         let filteredData = Array.from(nilaiMap.values());
-        
+
         if (kelas) filteredData = filteredData.filter(n => n.kelas === kelas);
         if (mapel) filteredData = filteredData.filter(n => n.mapel === mapel);
-        if (search) filteredData = filteredData.filter(n => (n.siswaNama || '').toLowerCase().includes(search));
+        if (search) filteredData = filteredData.filter(n =>
+            (n.siswaNama || '').toLowerCase().includes(search)
+        );
 
-        filteredData.sort((a, b) => (a.siswaNama || '').localeCompare(b.siswaNama || '', 'id'));
+        filteredData.sort((a, b) =>
+            (a.siswaNama || '').localeCompare(b.siswaNama || '', 'id')
+        );
 
         if (filteredData.length === 0) {
             tbody.innerHTML = '<tr><td colspan="9" style="text-align: center">Tidak ada data sesuai filter</td></tr>';
             return;
         }
 
-        // 5. Render Tabel
+        // ===== 4. Render tabel =====
         tbody.innerHTML = '';
         let no = 1;
 
         for (const nilai of filteredData) {
             const keySiswa = `${nilai.siswaId}_${nilai.mapel}`;
-            const nilaiRemedial = remMap[keySiswa]; // Dari answers_remedial
-            
+            const dataRem = remMap[keySiswa];
+
             let nilaiFinal = nilai.nilaiReguler;
             let keterangan = '';
+            let statusClass = 'status-pending';
+            let statusText = '';
 
-            // KUNCI: Jika ada nilai remedial, pakai itu sebagai nilai akhir
-            if (nilaiRemedial !== undefined) {
-                nilaiFinal = nilaiRemedial;
-                keterangan = `Nilai Remedial (${nilaiRemedial}) menggantikan reguler (${nilai.nilaiReguler})`;
-            }
+            // Tentukan jalur siswa berdasarkan nilai reguler
+            const jalurSiswa = tentukanJalur(nilai.nilaiReguler);
 
-            let statusText, statusClass;
-            if (nilaiRemedial !== undefined) {
-                if (nilaiFinal >= 70) {
-                    statusText = '✅ Tuntas (Remedial)';
+            if (dataRem) {
+                // Validasi ketat: hanya proses jika jalur data sesuai dengan jalur siswa
+                const jalurValid = (
+                    (jalurSiswa === 'remedial' && dataRem.jalur === 'remedial') ||
+                    (jalurSiswa === 'pengayaan' && dataRem.jalur === 'pengayaan')
+                );
+
+                if (jalurValid) {
+                    const hasil = dataRem.jalur === 'remedial'
+                        ? hitungNilaiFinal(nilai.nilaiReguler, dataRem.nilai, null)
+                        : hitungNilaiFinal(nilai.nilaiReguler, null, dataRem.nilai);
+
+                    nilaiFinal = hasil.nilaiAkhir;
+                    keterangan = hasil.keterangan;
+
+                    if (hasil.status === 'tuntas') {
+                        statusText = dataRem.jalur === 'remedial'
+                            ? '✅ Tuntas (Remedial)'
+                            : '✅ Tuntas (Pengayaan)';
+                        statusClass = 'status-selesai';
+                    } else {
+                        statusText = '⚠️ Masih Remedial';
+                        statusClass = 'status-pending';
+                    }
+                } else {
+                    // Jalur tidak valid (misal: reguler 81 tapi ada data remedial 70)
+                    // Abaikan data remedial, gunakan nilai reguler.
+                    nilaiFinal = nilai.nilaiReguler;
+                    keterangan = `Data ${dataRem.jalur} (${dataRem.nilai}) diabaikan karena nilai reguler sudah ${jalurSiswa}.`;
+                    statusText = nilaiFinal >= BATAS_TUNTAS ? '✅ Tuntas' : '⚠️ Masih Remedial';
+                    statusClass = nilaiFinal >= BATAS_TUNTAS ? 'status-selesai' : 'status-pending';
+                }
+            } else {
+                // Tidak ada data remedial sama sekali
+                if (nilai.nilaiReguler >= BATAS_TUNTAS) {
+                    statusText = '✅ Tuntas';
                     statusClass = 'status-selesai';
                 } else {
-                    statusText = '⚠️ Masih Remedial';
+                    statusText = '⏳ Belum Remedial';
                     statusClass = 'status-pending';
                 }
-            } else if (nilaiFinal >= 70) {
-                statusText = '✅ Tuntas';
-                statusClass = 'status-selesai';
-            } else {
-                statusText = '⏳ Belum Remedial';
-                statusClass = 'status-pending';
             }
 
+            // ===== Render row =====
             const row = tbody.insertRow();
             row.insertCell(0).textContent = no++;
             row.insertCell(1).textContent = nilai.siswaNama || '-';
@@ -120,21 +158,27 @@ async function loadNilai() {
             row.insertCell(5).textContent = nilai.totalPGK > 0 ? `${nilai.nilaiPGK} / ${nilai.totalPGK}` : '-';
             row.insertCell(6).textContent = nilai.totalBS > 0 ? `${nilai.nilaiBS} / ${nilai.totalBS}` : '-';
 
-            const warna = nilaiFinal >= 70 ? '#059669' : '#dc2626';
+            // Kolom Nilai Total
+            const warna = nilaiFinal >= BATAS_TUNTAS ? '#059669' : '#dc2626';
             let html = `<strong style="color:${warna};font-size:1.15em;">${nilaiFinal}</strong>`;
-            if (nilaiFinal !== nilai.nilaiReguler) {
+
+            // PERBAIKAN: Selalu tampilkan keterangan jika dataRem ada (meskipun nilai sama dengan reguler)
+            if (dataRem) {
                 html += `<br><small style="color:#94a3b8;font-size:11px;">reguler: ${nilai.nilaiReguler}</small>`;
+                html += `<br><small style="color:#94a3b8;font-size:10px;">${dataRem.jalur}: ${dataRem.nilai}</small>`;
             }
             row.insertCell(7).innerHTML = html;
 
+            // Kolom Status
             const badge = document.createElement('span');
             badge.className = `exam-status ${statusClass}`;
             badge.textContent = statusText;
             if (keterangan) badge.title = keterangan;
             row.insertCell(8).appendChild(badge);
         }
+
     } catch (error) {
-        console.error('Error:', error);
+        console.error('Error loadNilai:', error);
         tbody.innerHTML = `<tr><td colspan="9" style="text-align: center; color: red;">Error: ${error.message}</td></tr>`;
     }
 }

@@ -1,5 +1,5 @@
 // ============================================================
-// setting-soal.js - REBUILD 2025 (MULTI-KELAS + ANTI-DUPLIKAT)
+// setting-soal.js - REBUILD 2025 (ANTI DUPLIKAT & TERTIMPA)
 // ============================================================
 
 let examCache = null;
@@ -276,7 +276,8 @@ async function loadRemedialExamList() {
 
         list.sort((a, b) =>
             (a.mataPelajaran || '').localeCompare(b.mataPelajaran || '', 'id') ||
-            (a.kelas || '').localeCompare(b.kelas || '', 'id')
+            (a.kelas || '').localeCompare(b.kelas || '', 'id') ||
+            (a.jalur || '').localeCompare(b.jalur || '', 'id')
         );
 
         tbody.innerHTML = list.map((exam, i) => {
@@ -326,7 +327,7 @@ async function deactivateRemedialExam(examId) {
     }
 }
 
-// ==================== SIMPAN SETTING REMEDIAL (ANTI-DUPLIKAT) ====================
+// ==================== SIMPAN SETTING REMEDIAL (ANTI DUPLIKAT & TERTIMPA) ====================
 async function simpanSettingRemedial() {
     if (typeof remedialExamsRef === 'undefined') {
         showToast('Error: remedialExamsRef tidak terdefinisi', 'error');
@@ -357,7 +358,8 @@ async function simpanSettingRemedial() {
 
     try {
         const baseData = {
-            mataPelajaran: mapel, jalur,
+            mataPelajaran: mapel, 
+            jalur,
             jumlahSoal: { pg: jmlPG, pgk: jmlPGK, bs: jmlBS },
             nilaiPerSoal: { pg: nilaiPG, pgk: nilaiPGK, bs: nilaiBS },
             totalNilaiMaksimal: {
@@ -373,19 +375,20 @@ async function simpanSettingRemedial() {
 
         let count = 0;
         for (const kelas of selectedKelas) {
-            // KUNCI ANTI DUPLIKAT: Buat ID Unik berdasarkan kelas dan mapel
-            const safeId = `remedial_${kelas}_${mapel.replace(/\s+/g, '_')}`.replace(/[^a-zA-Z0-9_]/g, '');
-            const docRef = remedialExamsRef.doc(safeId);
-            
-            // Cek apakah ID tersebut sudah ada di database
-            const docSnap = await docRef.get();
+            // 1. Cari manual ke database, apakah data dengan kombinasi Kelas + Mapel + Jalur ini sudah ada?
+            const existing = await remedialExamsRef
+                .where('kelas', '==', kelas)
+                .where('mataPelajaran', '==', mapel)
+                .where('jalur', '==', jalur)
+                .get();
 
-            if (docSnap.exists) {
-                // Jika sudah ada, UPDATE datanya (jangan buat baru)
-                await docRef.update(baseData);
+            if (!existing.empty) {
+                // Jika ketemu, UPDATE dokumen yang ada (tidak menimpa data jalur lain)
+                const docId = existing.docs[0].id;
+                await remedialExamsRef.doc(docId).update(baseData);
             } else {
-                // Jika belum ada, BUAT BARU
-                await docRef.set({
+                // Jika TIDAK ketemu, buat dokumen baru
+                await remedialExamsRef.add({
                     ...baseData, 
                     kelas,
                     createdAt: firebase.firestore.FieldValue.serverTimestamp()

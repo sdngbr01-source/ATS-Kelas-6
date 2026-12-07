@@ -1,6 +1,5 @@
 // ============================================================
-// firebase-config.js
-// Konfigurasi Firebase + semua collection references
+// firebase-config.js - VERSI BERSIH (TIDAK ADA DUPLIKASI)
 // ============================================================
 
 const firebaseConfig = {
@@ -33,7 +32,6 @@ const remedialExamsRef     = db.collection('exams_remedial');
 const remedialAnswersRef   = db.collection('answers_remedial');
 
 // ========== GLOBAL CACHE ==========
-// Pakai window.* supaya bisa diakses lintas file script
 window.kelasCache = window.kelasCache || [];
 
 // ========== DATA STATIS ==========
@@ -48,3 +46,58 @@ const availableSubjects = [
     'PJOK',
     'SBdP'
 ];
+
+// ========== ATURAN PERHITUNGAN NILAI (GLOBAL) ==========
+// HANYA DIDEKLARASIKAN SEKALI DI SINI
+const BATAS_TUNTAS = 70;
+
+function tentukanJalur(nilaiReguler) {
+    return nilaiReguler < BATAS_TUNTAS ? 'remedial' : 'pengayaan';
+}
+
+function hitungNilaiFinal(nilaiReguler, nilaiRemedial = null, nilaiPengayaan = null) {
+    let nilaiAkhir = nilaiReguler;
+    let status = nilaiReguler >= BATAS_TUNTAS ? 'tuntas' : 'remedial';
+    let keterangan = '';
+
+    // ===== ATURAN REMEDIAL =====
+    if (nilaiRemedial !== null) {
+        if (nilaiRemedial > nilaiReguler) {
+            if (nilaiRemedial >= BATAS_TUNTAS) {
+                nilaiAkhir = BATAS_TUNTAS;
+                status = 'tuntas';
+                keterangan = `Remedial (${nilaiRemedial}) mencapai KKM, nilai final dibatasi 70.`;
+            } else {
+                nilaiAkhir = nilaiRemedial;
+                status = 'remedial';
+                keterangan = `Remedial (${nilaiRemedial}) lebih tinggi dari reguler (${nilaiReguler}), tapi belum tuntas.`;
+            }
+        } else {
+            nilaiAkhir = nilaiReguler;
+            keterangan = `Remedial (${nilaiRemedial}) lebih rendah dari reguler (${nilaiReguler}), nilai reguler dipertahankan.`;
+        }
+    }
+
+    // ===== ATURAN PENGAYAAN =====
+    if (nilaiPengayaan !== null) {
+        if (nilaiPengayaan > nilaiReguler) {
+            nilaiAkhir = Math.round((nilaiReguler + nilaiPengayaan) / 2);
+            status = nilaiAkhir >= BATAS_TUNTAS ? 'tuntas' : 'remedial';
+            keterangan = `Pengayaan (${nilaiPengayaan}) lebih tinggi, nilai diambil rata-rata: (${nilaiReguler} + ${nilaiPengayaan}) / 2 = ${nilaiAkhir}.`;
+        } else {
+            nilaiAkhir = nilaiReguler;
+            keterangan = `Pengayaan (${nilaiPengayaan}) lebih rendah dari reguler (${nilaiReguler}), nilai reguler dipertahankan.`;
+        }
+    }
+
+    return { nilaiAkhir, status, keterangan };
+}
+
+/**
+ * Helper: Ambil nilai mentah dari dokumen remedial/pengayaan
+ * Prioritas: nilaiMentah → nilaiAkhir (untuk kompatibilitas data lama)
+ */
+function getNilaiMentah(dataRem) {
+    if (!dataRem) return null;
+    return dataRem.nilaiMentah ?? dataRem.nilaiAkhir ?? null;
+}
